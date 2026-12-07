@@ -168,7 +168,7 @@ gesture-christmas-tree/
 ├── components/
 │   ├── GestureTree.tsx            # 主组件（Three.js + MediaPipe + 界面 HUD）
 │   ├── gestureClassifier.ts       # 手势识别：尺度无关判定 + 平滑 + 迟滞状态机
-│   ├── particlePhysics.ts         # 粒子物理：WASM 加载 + JS 回退（同一套公式）
+│   ├── particlePhysics.ts         # 粒子物理：加载并调用 WASM 内核
 │   └── particlePhysics.wasm.ts    # 由 scripts/build-wasm.mjs 生成的内嵌 WASM
 ├── wasm/
 │   └── particle-physics.ts        # 物理内核源码（AssemblyScript → WebAssembly）
@@ -187,7 +187,8 @@ gesture-christmas-tree/
 ## ⚡ 性能说明
 
 - **粒子物理跑在 WebAssembly 里**：`wasm/particle-physics.ts` 用 AssemblyScript 编写，编译产物内嵌为
-  `components/particlePhysics.wasm.ts`（约 0.8 KB），无需额外打包插件；WebAssembly 不可用时自动回退到同公式的 JS 实现。
+  `components/particlePhysics.wasm.ts`（约 0.8 KB），无需额外打包插件。WebAssembly 是运行前提，
+  不支持时页面会直接给出错误提示（没有降级实现）。
 - **零拷贝**：位置 / 速度缓冲区直接分配在 WASM 线性内存中，Three.js 的 `BufferAttribute` 直接读取该内存，每帧无复制、无 GC。
 - **稳定后跳帧**：内核返回最大粒子速度，圣诞树完全静止后跳过物理步进与缓冲区上传。
 - **修改内核后重新生成**：

@@ -574,6 +574,28 @@ const GestureTree: React.FC = () => {
   useEffect(() => {
     if (!containerRef.current) return;
 
+    // Physics first: without WebAssembly there is no scene to build at all,
+    // so fail loudly here instead of rendering a half-initialised stage.
+    const layout = buildTreeLayout();
+    layoutRef.current = layout;
+
+    let physics: ParticlePhysics;
+    try {
+      physics = createParticlePhysics(
+        PARTICLE_COUNT,
+        layout.targetTree,
+        layout.targetDust,
+        layout.seeds,
+        PHYSICS_CONSTANTS
+      );
+    } catch (error) {
+      console.error(error);
+      setCameraStatus('ERROR');
+      setErrorMessage('当前浏览器不支持 WebAssembly，无法运行粒子圣诞树。');
+      return;
+    }
+    physicsRef.current = physics;
+
     const scene = new THREE.Scene();
     scene.fog = new THREE.FogExp2(0x05060f, 0.02);
     sceneRef.current = scene;
@@ -631,21 +653,10 @@ const GestureTree: React.FC = () => {
     const geometry = new THREE.BufferGeometry();
     const colors = new Float32Array(PARTICLE_COUNT * 3);
 
-    const layout = buildTreeLayout();
-    layoutRef.current = layout;
     fillThemeColors(colors, 0, layout.roles, layout.seeds);
 
-    // Positions and velocities live in the physics backend's memory, so the
-    // geometry reads them directly with no per-frame copy.
-    const physics = createParticlePhysics(
-      PARTICLE_COUNT,
-      layout.targetTree,
-      layout.targetDust,
-      layout.seeds,
-      PHYSICS_CONSTANTS
-    );
-    physicsRef.current = physics;
-
+    // Positions and velocities live in the WASM linear memory, so the geometry
+    // reads them directly with no per-frame copy.
     geometry.setAttribute('position', new THREE.BufferAttribute(physics.positions, 3).setUsage(THREE.DynamicDrawUsage));
     geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
     geometry.setAttribute('size', new THREE.BufferAttribute(layout.sizes, 1));
