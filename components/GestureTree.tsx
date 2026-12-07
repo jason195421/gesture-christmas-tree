@@ -22,6 +22,20 @@ const THEMES = [
   { name: '梦幻粉紫', star: 0xff69b4, snow: 0xffd9f5 },
 ];
 
+// One shared surface style so every panel reads as the same family.
+const PANEL_CLASS =
+  'rounded-2xl border border-white/10 bg-black/55 backdrop-blur-md shadow-[0_10px_40px_rgba(0,0,0,0.5)]';
+const SECTION_LABEL_CLASS =
+  'text-[10px] uppercase tracking-[0.22em] text-gray-500';
+
+const GESTURE_GUIDE = [
+  { icon: '✊', name: '握拳', desc: '粒子聚合成圣诞树，移动手掌可旋转' },
+  { icon: '🖐️', name: '张开', desc: '粒子散开成星尘' },
+  { icon: '☝️', name: '1 根手指', desc: '切换配色主题' },
+  { icon: '✌️', name: '2 根手指', desc: '开启 / 关闭飘雪' },
+  { icon: '🤟', name: '3 根手指', desc: '绽放烟花' },
+];
+
 const clamp = (v: number, min: number, max: number) =>
   Math.max(min, Math.min(max, v));
 
@@ -184,6 +198,9 @@ const GestureTree: React.FC = () => {
   const [confidence, setConfidence] = useState(0);
   const [snowEnabled, setSnowEnabled] = useState(false);
   const [showHandPreview, setShowHandPreview] = useState(true);
+  const [showGuide, setShowGuide] = useState(
+    () => (typeof window === 'undefined' ? true : window.innerWidth >= 768)
+  );
 
   // Logic Refs
   const detectorRef = useRef<HandGestureDetector | null>(null);
@@ -894,117 +911,139 @@ const GestureTree: React.FC = () => {
     { key: 'pinky', label: '小指' },
   ];
 
+  const statusDotClass =
+    cameraStatus === 'ACTIVE'
+      ? 'bg-green-400'
+      : cameraStatus === 'LOADING'
+      ? 'bg-blue-400'
+      : 'bg-red-400';
+
   return (
     <div className="relative w-full h-full bg-black">
       <div ref={containerRef} className="absolute inset-0 z-0 overflow-hidden" />
       <video ref={videoRef} className="hidden" playsInline muted />
+      {/* Soft vignette to focus the eye on the tree */}
+      <div className="pointer-events-none absolute inset-0 z-[5] bg-[radial-gradient(circle_at_center,transparent_55%,rgba(0,0,0,0.6)_100%)]" />
 
-      <div className="absolute top-0 left-0 w-full h-full z-10 pointer-events-none p-6 flex flex-col justify-between">
-        <div className="flex justify-between items-start w-full">
-          <div className="bg-black/60 backdrop-blur-md p-4 rounded-xl border border-white/10 shadow-xl">
-            <h1 className="text-3xl font-bold text-transparent bg-clip-text bg-gradient-to-r from-yellow-200 via-yellow-400 to-yellow-600">
-              Gesture Christmas Tree
-            </h1>
-            <div className="mt-2 text-sm text-gray-300 font-mono">
-              <div className="flex items-center gap-2">
-                <span className="text-xl">✊</span>
-                <span>握拳聚合，移动手部旋转圣诞树</span>
+      <div className="absolute top-0 left-0 w-full h-full z-10 pointer-events-none p-4 sm:p-6">
+        {/* Top row: brand + guide on the left, system status on the right */}
+        <div className="flex items-start justify-between gap-4">
+          <div className="flex flex-col gap-3 w-full max-w-[22rem]">
+            <div className={`${PANEL_CLASS} px-4 py-3`}>
+              <div className="text-[10px] uppercase tracking-[0.3em] text-yellow-400/70">
+                Interactive · WebGL
               </div>
-              <div className="flex items-center gap-2 mt-1">
-                <span className="text-xl">🖐️</span>
-                <span>张开手掌散开成星尘</span>
-              </div>
-              <div className="mt-3 pt-2 border-t border-white/10">
-                <div className="text-xs text-gray-400 mb-1">手指数量：</div>
-                <div className="flex items-center gap-2">
-                  <span className="text-xl">☝️</span>
-                  <span>1 根手指切换主题</span>
-                </div>
-                <div className="flex items-center gap-2 mt-1">
-                  <span className="text-xl">✌️</span>
-                  <span>2 根手指飘雪开关</span>
-                </div>
-                <div className="flex items-center gap-2 mt-1">
-                  <span className="text-xl">🤟</span>
-                  <span>3 根手指烟花</span>
-                </div>
-              </div>
+              <h1 className="mt-1 text-2xl sm:text-3xl font-bold leading-tight text-transparent bg-clip-text bg-gradient-to-r from-yellow-200 via-yellow-400 to-yellow-600">
+                Gesture Christmas Tree
+              </h1>
             </div>
+
+            {showGuide && (
+              <div className={`${PANEL_CLASS} p-3`}>
+                <div className={`${SECTION_LABEL_CLASS} px-1 pb-2`}>手势说明</div>
+                <ul className="space-y-1">
+                  {GESTURE_GUIDE.map((item) => (
+                    <li
+                      key={item.name}
+                      className="flex items-center gap-3 rounded-lg px-1 py-1.5"
+                    >
+                      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-white/5 text-lg">
+                        {item.icon}
+                      </span>
+                      <span className="min-w-0">
+                        <span className="block text-xs font-semibold text-gray-100">
+                          {item.name}
+                        </span>
+                        <span className="block text-[11px] leading-snug text-gray-400">
+                          {item.desc}
+                        </span>
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            <button
+              className="pointer-events-auto self-start rounded-full border border-white/10 bg-black/50 px-3 py-1 text-[11px] text-gray-400 backdrop-blur-md transition-colors hover:border-white/20 hover:text-white"
+              onClick={() => setShowGuide((v) => !v)}
+            >
+              {showGuide ? '收起手势说明' : '展开手势说明'}
+            </button>
           </div>
 
-          <div className="flex flex-col gap-2 items-end">
-            <div
-              className={`
-                flex items-center gap-2 px-4 py-2 rounded-full border backdrop-blur-md font-bold text-xs tracking-wider shadow-lg
-                ${cameraStatus === 'ACTIVE' ? 'border-green-500/30 bg-green-900/30 text-green-400' : ''}
-                ${cameraStatus === 'LOADING' ? 'border-blue-500/30 bg-blue-900/30 text-blue-400' : ''}
-                ${cameraStatus === 'ERROR' ? 'border-red-500/30 bg-red-900/30 text-red-400' : ''}
-              `}
-            >
-              <span className="flex h-3 w-3 relative">
+          <div className={`${PANEL_CLASS} w-44 sm:w-48 px-4 py-3 shrink-0`}>
+            <div className={SECTION_LABEL_CLASS}>系统状态</div>
+            <div className="mt-2 space-y-2 text-xs">
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-gray-400">视觉</span>
+                <span className="flex items-center gap-2 font-semibold text-gray-200">
+                  <span className="relative flex h-2.5 w-2.5">
+                    <span
+                      className={`animate-ping absolute inline-flex h-full w-full rounded-full opacity-75 ${statusDotClass}`}
+                    />
+                    <span
+                      className={`relative inline-flex rounded-full h-2.5 w-2.5 ${statusDotClass}`}
+                    />
+                  </span>
+                  {cameraStatus === 'LOADING'
+                    ? '初始化中'
+                    : cameraStatus === 'ACTIVE'
+                    ? '已就绪'
+                    : '不可用'}
+                </span>
+              </div>
+              <div className="h-px bg-white/10" />
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-gray-400">主题</span>
+                <span className="font-semibold text-yellow-200">{currentTheme}</span>
+              </div>
+              <div className="h-px bg-white/10" />
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-gray-400">飘雪</span>
                 <span
-                  className={`animate-ping absolute inline-flex h-full w-full rounded-full opacity-75 ${
-                    cameraStatus === 'ACTIVE'
-                      ? 'bg-green-400'
-                      : cameraStatus === 'LOADING'
-                      ? 'bg-blue-400'
-                      : 'bg-red-400'
-                  }`}
-                />
-                <span
-                  className={`relative inline-flex rounded-full h-3 w-3 ${
-                    cameraStatus === 'ACTIVE'
-                      ? 'bg-green-500'
-                      : cameraStatus === 'LOADING'
-                      ? 'bg-blue-500'
-                      : 'bg-red-500'
-                  }`}
-                />
-              </span>
-              {cameraStatus === 'LOADING'
-                ? 'INITIALIZING VISION...'
-                : cameraStatus === 'ACTIVE'
-                ? 'VISION ACTIVE'
-                : 'VISION FAILED'}
-            </div>
-
-            <div className="px-4 py-2 rounded-full border border-purple-500/30 bg-purple-900/30 backdrop-blur-md font-bold text-xs tracking-wider shadow-lg text-purple-300">
-              当前主题: {currentTheme}
-            </div>
-            <div className="px-4 py-2 rounded-full border border-cyan-500/30 bg-cyan-900/30 backdrop-blur-md font-bold text-xs tracking-wider shadow-lg text-cyan-300">
-              飘雪 {snowEnabled ? '开启 ❄️' : '关闭'}
+                  className={
+                    snowEnabled ? 'font-semibold text-cyan-300' : 'text-gray-500'
+                  }
+                >
+                  {snowEnabled ? '开启 ❄️' : '关闭'}
+                </span>
+              </div>
             </div>
           </div>
         </div>
 
-        {/* Live gesture recognition HUD */}
-        <div className="absolute bottom-6 left-6 flex flex-col gap-2">
-          <div className="bg-black/65 backdrop-blur-md p-3 rounded-xl border border-white/10 shadow-xl w-56">
-            <div className="text-[10px] uppercase tracking-widest text-gray-500 mb-1">
-              Detected gesture
-            </div>
-            <div className="flex items-center gap-2">
-              <span className="text-2xl">{GESTURE_LABELS[detectedGesture].icon}</span>
-              <span className="text-sm font-bold text-yellow-200">
-                {GESTURE_LABELS[detectedGesture].label}
-              </span>
-            </div>
-            <div className="mt-2 flex items-center gap-2">
-              <div className="flex-1 h-1.5 rounded-full bg-white/10 overflow-hidden">
-                <div
-                  className="h-full bg-gradient-to-r from-green-400 to-cyan-300 transition-all duration-150"
-                  style={{ width: `${Math.round(confidence * 100)}%` }}
-                />
-              </div>
-              <span className="text-[10px] font-mono text-gray-400 w-8 text-right">
+        {/* Bottom-left: live gesture recognition HUD */}
+        <div className="absolute bottom-4 left-4 sm:bottom-6 sm:left-6 flex flex-col gap-2">
+          <div className={`${PANEL_CLASS} w-56 p-3`}>
+            <div className="flex items-center justify-between">
+              <span className={SECTION_LABEL_CLASS}>识别结果</span>
+              <span className="text-[10px] font-mono text-gray-400">
                 {Math.round(confidence * 100)}%
               </span>
             </div>
-            <div className="mt-3 space-y-1">
+
+            <div className="mt-2 flex items-center gap-3">
+              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white/5 text-2xl">
+                {GESTURE_LABELS[detectedGesture].icon}
+              </span>
+              <span className="text-sm font-semibold leading-snug text-yellow-200">
+                {GESTURE_LABELS[detectedGesture].label}
+              </span>
+            </div>
+
+            <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+              <div
+                className="h-full bg-gradient-to-r from-green-400 to-cyan-300 transition-all duration-150"
+                style={{ width: `${Math.round(confidence * 100)}%` }}
+              />
+            </div>
+
+            <div className="mt-3 space-y-1.5">
               {scoreRows.map(({ key, label }) => (
                 <div key={key} className="flex items-center gap-2">
-                  <span className="text-[10px] text-gray-400 w-8">{label}</span>
-                  <div className="flex-1 h-1 rounded-full bg-white/10 overflow-hidden">
+                  <span className="w-8 text-[10px] text-gray-400">{label}</span>
+                  <div className="h-1 flex-1 overflow-hidden rounded-full bg-white/10">
                     <div
                       className={`h-full transition-all duration-150 ${
                         fingerScores[key] >= 0.6
@@ -1019,8 +1058,24 @@ const GestureTree: React.FC = () => {
                 </div>
               ))}
             </div>
+
+            <div className="mt-2 flex items-center gap-3 text-[10px] text-gray-500">
+              <span className="flex items-center gap-1">
+                <i className="h-1.5 w-1.5 rounded-full bg-green-400" />
+                伸直
+              </span>
+              <span className="flex items-center gap-1">
+                <i className="h-1.5 w-1.5 rounded-full bg-blue-400" />
+                弯曲
+              </span>
+              <span className="flex items-center gap-1">
+                <i className="h-1.5 w-1.5 rounded-full bg-yellow-400" />
+                过渡
+              </span>
+            </div>
+
             <button
-              className="pointer-events-auto mt-3 w-full text-[10px] text-gray-400 hover:text-white border border-white/10 rounded px-2 py-1 transition-colors"
+              className="pointer-events-auto mt-3 w-full rounded-lg border border-white/10 px-2 py-1 text-[11px] text-gray-400 transition-colors hover:border-white/20 hover:text-white"
               onClick={() => setShowHandPreview((v) => !v)}
             >
               {showHandPreview ? '隐藏手部追踪画面' : '显示手部追踪画面'}
@@ -1028,40 +1083,63 @@ const GestureTree: React.FC = () => {
           </div>
 
           {showHandPreview && (
-            <div className="bg-black/65 backdrop-blur-md p-2 rounded-xl border border-white/10 shadow-xl">
+            <div className={`${PANEL_CLASS} w-56 p-2`}>
               <canvas
                 ref={handCanvasRef}
-                width={180}
-                height={135}
-                className="block rounded bg-black/50"
+                width={208}
+                height={156}
+                className="block w-full rounded-lg bg-black/50"
               />
             </div>
           )}
         </div>
 
+        {/* Center headline shown while a fist is held */}
         <div
           className={`
-            absolute top-10 left-1/2 transform -translate-x-1/2
+            absolute top-14 left-1/2 -translate-x-1/2 text-center
             transition-all duration-500 ease-out pointer-events-none
-            ${interactionState === 'PINCHING' ? 'scale-110 opacity-100' : 'scale-50 opacity-0'}
+            ${interactionState === 'PINCHING' ? 'scale-100 opacity-100' : 'scale-75 opacity-0'}
           `}
         >
-          <div className="text-6xl font-black text-yellow-100 drop-shadow-[0_0_30px_rgba(255,215,0,0.8)] tracking-tighter mix-blend-screen">
+          <div className="text-4xl sm:text-6xl font-black tracking-tight text-transparent bg-clip-text bg-gradient-to-b from-yellow-50 via-yellow-200 to-yellow-500 drop-shadow-[0_0_30px_rgba(255,215,0,0.6)]">
             MERRY CHRISTMAS
+          </div>
+          <div className="mt-2 text-[11px] uppercase tracking-[0.4em] text-yellow-200/70">
+            手势控制 · 3D 粒子圣诞树
           </div>
         </div>
 
+        {/* Camera bootstrap state */}
+        {cameraStatus === 'LOADING' && !errorMessage && (
+          <div className="absolute inset-0 flex items-center justify-center">
+            <div className={`${PANEL_CLASS} flex flex-col items-center gap-3 px-6 py-5`}>
+              <div className="h-8 w-8 animate-spin rounded-full border-2 border-yellow-400/30 border-t-yellow-400" />
+              <div className="text-sm font-semibold text-gray-100">
+                正在初始化视觉模型…
+              </div>
+              <div className="text-xs text-gray-400">
+                请在浏览器弹窗中允许摄像头权限
+              </div>
+            </div>
+          </div>
+        )}
+
         {errorMessage && (
-          <div className="self-center bg-red-950/90 text-white p-6 rounded-xl border border-red-500 shadow-2xl pointer-events-auto max-w-md text-center">
-            <div className="text-4xl mb-2">⚠️</div>
-            <h3 className="font-bold text-lg mb-2">System Error</h3>
-            <p className="text-red-200 mb-4">{errorMessage}</p>
-            <button
-              onClick={() => window.location.reload()}
-              className="bg-white/10 hover:bg-white/20 text-white px-4 py-2 rounded transition-colors w-full font-bold"
-            >
-              RETRY
-            </button>
+          <div className="absolute inset-0 flex items-center justify-center p-4">
+            <div className="pointer-events-auto w-full max-w-sm rounded-2xl border border-red-500/40 bg-red-950/85 p-6 text-center text-white shadow-2xl backdrop-blur-md">
+              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-red-500/15 text-2xl">
+                ⚠️
+              </div>
+              <h3 className="mt-3 text-lg font-bold">无法启动手势识别</h3>
+              <p className="mt-1 text-sm text-red-200">{errorMessage}</p>
+              <button
+                onClick={() => window.location.reload()}
+                className="mt-5 w-full rounded-lg border border-white/15 bg-white/10 px-4 py-2 text-sm font-bold transition-colors hover:bg-white/20"
+              >
+                重新尝试
+              </button>
+            </div>
           </div>
         )}
       </div>
