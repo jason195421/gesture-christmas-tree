@@ -349,6 +349,61 @@ export const buildTreeLayout = (): TreeLayout => {
   return { targetTree, targetDust, roles, seeds, sizes, alphas };
 };
 
+const THEME_PALETTES = [
+  {
+    // 经典圣诞: keeps the signature golden glow, with real evergreen depth.
+    foliage: [0xffd700, 0x2fbf71, 0x14804a, 0xfff4d6],
+    foliageScale: [1.45, 1.0, 0.9, 1.25],
+    garland: [0xfff1c9, 0xffc93c],
+    ornament: [0xff3b3b, 0xffc93c, 0xffffff],
+    sparkle: 0xffffff,
+  },
+  {
+    // 冰雪奇缘
+    foliage: [0xffffff, 0x7cc4ff, 0x3f7fd6, 0xdff4ff],
+    foliageScale: [1.3, 1.2, 1.1, 1.3],
+    garland: [0xdff4ff, 0x9ad8ff],
+    ornament: [0x9ad8ff, 0xffffff, 0x4f8dff],
+    sparkle: 0xe8f6ff,
+  },
+  {
+    // 梦幻粉紫
+    foliage: [0xff7eb6, 0x9b6bff, 0x6a3fd6, 0xffe3f4],
+    foliageScale: [1.25, 1.2, 1.1, 1.3],
+    garland: [0xffe3f4, 0xff9ad0],
+    ornament: [0xff5fa8, 0xffd166, 0xc69bff],
+    sparkle: 0xfff0fa,
+  },
+];
+
+interface ResolvedPalette {
+  foliage: THREE.Color[];
+  garland: THREE.Color[];
+  ornament: THREE.Color[];
+  sparkle: THREE.Color;
+}
+
+// Hex -> linear colour conversion is done once per theme instead of once per
+// particle, so switching themes no longer costs 5000 conversions.
+const paletteCache = new Map<number, ResolvedPalette>();
+
+const resolvePalette = (themeIndex: number): ResolvedPalette => {
+  const cached = paletteCache.get(themeIndex);
+  if (cached) return cached;
+
+  const definition = THEME_PALETTES[themeIndex] ?? THEME_PALETTES[0];
+  const resolved: ResolvedPalette = {
+    foliage: definition.foliage.map(
+      (hex, i) => new THREE.Color(hex).multiplyScalar(definition.foliageScale[i])
+    ),
+    garland: definition.garland.map((hex) => new THREE.Color(hex).multiplyScalar(1.6)),
+    ornament: definition.ornament.map((hex) => new THREE.Color(hex).multiplyScalar(1.35)),
+    sparkle: new THREE.Color(definition.sparkle),
+  };
+  paletteCache.set(themeIndex, resolved);
+  return resolved;
+};
+
 /** Deterministic per-particle seeds keep the tree looking stable across theme switches. */
 const fillThemeColors = (
   colors: Float32Array,
@@ -356,59 +411,51 @@ const fillThemeColors = (
   roles: Float32Array,
   seeds: Float32Array
 ) => {
-  const palettes = [
-    {
-      // 经典圣诞: keeps the signature golden glow, with real evergreen depth.
-      foliage: [0xffd700, 0x2fbf71, 0x14804a, 0xfff4d6],
-      foliageScale: [1.45, 1.0, 0.9, 1.25],
-      garland: [0xfff1c9, 0xffc93c],
-      ornament: [0xff3b3b, 0xffc93c, 0xffffff],
-      sparkle: 0xffffff,
-    },
-    {
-      // 冰雪奇缘
-      foliage: [0xffffff, 0x7cc4ff, 0x3f7fd6, 0xdff4ff],
-      foliageScale: [1.3, 1.2, 1.1, 1.3],
-      garland: [0xdff4ff, 0x9ad8ff],
-      ornament: [0x9ad8ff, 0xffffff, 0x4f8dff],
-      sparkle: 0xe8f6ff,
-    },
-    {
-      // 梦幻粉紫
-      foliage: [0xff7eb6, 0x9b6bff, 0x6a3fd6, 0xffe3f4],
-      foliageScale: [1.25, 1.2, 1.1, 1.3],
-      garland: [0xffe3f4, 0xff9ad0],
-      ornament: [0xff5fa8, 0xffd166, 0xc69bff],
-      sparkle: 0xfff0fa,
-    },
-  ];
-
-  const palette = palettes[themeIndex] ?? palettes[0];
-  const temp = new THREE.Color();
+  const palette = resolvePalette(themeIndex);
 
   for (let i = 0; i < PARTICLE_COUNT; i++) {
     const i3 = i * 3;
     const rand = seeds[i];
     const role = roles[i];
 
+    let color: THREE.Color;
+    let scale = 1;
+
     if (role === ROLE_FOLIAGE) {
       // Weighted towards the first two entries so the theme hue dominates.
-      const pick = rand < 0.34 ? 0 : rand < 0.62 ? 1 : rand < 0.9 ? 2 : 3;
-      temp.setHex(palette.foliage[pick]).multiplyScalar(palette.foliageScale[pick]);
+      color = palette.foliage[rand < 0.34 ? 0 : rand < 0.62 ? 1 : rand < 0.9 ? 2 : 3];
     } else if (role === ROLE_GARLAND) {
-      temp.setHex(palette.garland[rand > 0.5 ? 0 : 1]).multiplyScalar(1.6);
+      color = palette.garland[rand > 0.5 ? 0 : 1];
     } else if (role === ROLE_ORNAMENT) {
-      const pick = rand < 0.45 ? 0 : rand < 0.8 ? 1 : 2;
-      temp.setHex(palette.ornament[pick]).multiplyScalar(1.35);
+      color = palette.ornament[rand < 0.45 ? 0 : rand < 0.8 ? 1 : 2];
     } else {
-      temp.setHex(palette.sparkle).multiplyScalar(0.8 + rand * 0.6);
+      color = palette.sparkle;
+      scale = 0.8 + rand * 0.6;
     }
 
-    colors[i3] = temp.r;
-    colors[i3 + 1] = temp.g;
-    colors[i3 + 2] = temp.b;
+    colors[i3] = color.r * scale;
+    colors[i3 + 1] = color.g * scale;
+    colors[i3 + 2] = color.b * scale;
   }
 };
+
+// Lookup table for the per-frame snow sway: 2000 Math.sin calls per frame
+// become 2000 array reads.
+const SIN_TABLE_SIZE = 1024;
+const SIN_TABLE = new Float32Array(SIN_TABLE_SIZE);
+for (let i = 0; i < SIN_TABLE_SIZE; i++) {
+  SIN_TABLE[i] = Math.sin((i / SIN_TABLE_SIZE) * TAU);
+}
+const SIN_SCALE = SIN_TABLE_SIZE / TAU;
+const fastSin = (t: number) => SIN_TABLE[(t * SIN_SCALE) & (SIN_TABLE_SIZE - 1)];
+
+const SCORE_ROWS: { key: keyof FingerScores; label: string }[] = [
+  { key: 'thumb', label: '拇指' },
+  { key: 'index', label: '食指' },
+  { key: 'middle', label: '中指' },
+  { key: 'ring', label: '无名' },
+  { key: 'pinky', label: '小指' },
+];
 
 const HAND_CONNECTIONS: [number, number][] = [
   [0, 1], [1, 2], [2, 3], [3, 4],
@@ -491,6 +538,8 @@ const GestureTree: React.FC = () => {
   const lastResultRef = useRef<GestureResult | null>(null);
   const lostFramesRef = useRef(0);
   const uiFrameRef = useRef(0);
+  const hudScoresRef = useRef<number[]>([0, 0, 0, 0, 0]);
+  const hudConfidenceRef = useRef(0);
   const timeRef = useRef(0);
   const colorThemeRef = useRef(0);
   const snowEnabledRef = useRef(false);
@@ -561,7 +610,8 @@ const GestureTree: React.FC = () => {
       alpha: false,
     });
     renderer.setSize(window.innerWidth, window.innerHeight);
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    let pixelRatio = Math.min(window.devicePixelRatio, 2);
+    renderer.setPixelRatio(pixelRatio);
     renderer.setClearColor(0x000000);
     containerRef.current.appendChild(renderer.domElement);
     rendererRef.current = renderer;
@@ -749,11 +799,35 @@ const GestureTree: React.FC = () => {
     const SETTLED_SPEED_SQ = 1e-7;
     const SETTLED_FRAMES = 30;
 
+    // Adaptive resolution: on devices that cannot hold ~30 fps at the current
+    // pixel ratio, step the render scale down (never back up, to avoid
+    // oscillating). Frames longer than 200ms are ignored, since those are tab
+    // switches rather than slow rendering.
+    let lastFrameAt = performance.now();
+    let slowFrames = 0;
+
     const animate = () => {
       animationFrameId = requestAnimationFrame(animate);
       timeRef.current += 0.016;
 
       if (!rendererRef.current || !composerRef.current) return;
+
+      const frameNow = performance.now();
+      const frameDelta = frameNow - lastFrameAt;
+      lastFrameAt = frameNow;
+      if (frameDelta > 30 && frameDelta < 200) {
+        slowFrames++;
+      } else if (slowFrames > 0) {
+        slowFrames--;
+      }
+      if (slowFrames > 90 && pixelRatio > 1) {
+        pixelRatio = Math.max(1, pixelRatio - 0.5);
+        renderer.setPixelRatio(pixelRatio);
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        composer.setPixelRatio(pixelRatio);
+        composer.setSize(window.innerWidth, window.innerHeight);
+        slowFrames = 0;
+      }
 
       const physics = physicsRef.current!;
       const shader = particlesRef.current!.material as THREE.ShaderMaterial;
@@ -803,10 +877,11 @@ const GestureTree: React.FC = () => {
       // Snow
       if (snowParticlesRef.current && snowParticlesRef.current.visible) {
         const snowPos = snowParticlesRef.current.geometry.attributes.position.array as Float32Array;
+        const time = timeRef.current;
         for (let i = 0; i < snowPos.length / 3; i++) {
           const i3 = i * 3;
-          snowPos[i3 + 1] -= 0.05 + Math.sin(timeRef.current + i) * 0.02;
-          snowPos[i3] += Math.sin(timeRef.current * 0.5 + i) * 0.02;
+          snowPos[i3 + 1] -= 0.05 + fastSin(time + i) * 0.02;
+          snowPos[i3] += fastSin(time * 0.5 + i) * 0.02;
           if (snowPos[i3 + 1] < -15) {
             snowPos[i3 + 1] = 40;
             snowPos[i3] = (Math.random() - 0.5) * 60;
@@ -865,6 +940,14 @@ const GestureTree: React.FC = () => {
             ageFactor < 0.7 ? 1 : 1 - (ageFactor - 0.7) / 0.3;
         }
       }
+
+      // Drop finished bursts so the array cannot grow without bound over a
+      // long session (each burst holds three particle systems).
+      let kept = 0;
+      for (let f = 0; f < fireworks.length; f++) {
+        if (fireworks[f].active) fireworks[kept++] = fireworks[f];
+      }
+      fireworks.length = kept;
 
       // Rotation: absolute hand pose is the target while a fist is held,
       // relative to the palm position where the fist started.
@@ -1137,11 +1220,42 @@ const GestureTree: React.FC = () => {
               handleGestureEnter(result.gesture, result);
             }
 
-            // Throttle React state writes for the HUD.
+            // HUD state: only write to React when the displayed values actually
+            // change. A steady hand used to trigger a full re-render 20 times a
+            // second for identical numbers.
             uiFrameRef.current++;
             if (uiFrameRef.current % 3 === 0) {
-              setFingerScores({ ...result.scores });
-              setConfidence(result.confidence);
+              const nextConfidence = Math.round(result.confidence * 100);
+              const s = result.scores;
+              const nextScores = [
+                Math.round(s.thumb * 20),
+                Math.round(s.index * 20),
+                Math.round(s.middle * 20),
+                Math.round(s.ring * 20),
+                Math.round(s.pinky * 20),
+              ];
+              const prevScores = hudScoresRef.current;
+              const scoresChanged =
+                prevScores[0] !== nextScores[0] ||
+                prevScores[1] !== nextScores[1] ||
+                prevScores[2] !== nextScores[2] ||
+                prevScores[3] !== nextScores[3] ||
+                prevScores[4] !== nextScores[4];
+
+              if (scoresChanged) {
+                hudScoresRef.current = nextScores;
+                setFingerScores({
+                  thumb: nextScores[0] / 20,
+                  index: nextScores[1] / 20,
+                  middle: nextScores[2] / 20,
+                  ring: nextScores[3] / 20,
+                  pinky: nextScores[4] / 20,
+                });
+              }
+              if (nextConfidence !== hudConfidenceRef.current) {
+                hudConfidenceRef.current = nextConfidence;
+                setConfidence(nextConfidence / 100);
+              }
             }
           } else {
             lostFramesRef.current++;
@@ -1160,6 +1274,8 @@ const GestureTree: React.FC = () => {
               fistAnchorRef.current = null;
               isPinchingRef.current = false;
               setInteractionState('IDLE');
+              hudScoresRef.current = [0, 0, 0, 0, 0];
+              hudConfidenceRef.current = 0;
               setFingerScores({ thumb: 0, index: 0, middle: 0, ring: 0, pinky: 0 });
               setConfidence(0);
             }
@@ -1167,11 +1283,23 @@ const GestureTree: React.FC = () => {
         });
 
         if (videoRef.current) {
+          // Hand inference runs on the main thread. When a frame of inference is
+          // slow, feeding every camera frame starves the render loop, so the
+          // interval is widened to 1.5x the measured cost. Fast machines keep
+          // the full camera rate.
+          let lastInferenceAt = 0;
+          let inferenceCost = 0;
+
           cameraInstance = new CameraClass(videoRef.current, {
             onFrame: async () => {
-              if (handsInstance && videoRef.current) {
-                await handsInstance.send({ image: videoRef.current });
-              }
+              if (!handsInstance || !videoRef.current) return;
+
+              const now = performance.now();
+              if (now - lastInferenceAt < Math.max(16, inferenceCost * 1.5)) return;
+              lastInferenceAt = now;
+
+              await handsInstance.send({ image: videoRef.current });
+              inferenceCost = inferenceCost * 0.8 + (performance.now() - now) * 0.2;
             },
             width: 640,
             height: 480,
@@ -1198,14 +1326,6 @@ const GestureTree: React.FC = () => {
       pendingTimeoutsRef.current = [];
     };
   }, []);
-
-  const scoreRows: { key: keyof FingerScores; label: string }[] = [
-    { key: 'thumb', label: '拇指' },
-    { key: 'index', label: '食指' },
-    { key: 'middle', label: '中指' },
-    { key: 'ring', label: '无名' },
-    { key: 'pinky', label: '小指' },
-  ];
 
   const statusDotClass =
     cameraStatus === 'ACTIVE'
@@ -1336,7 +1456,7 @@ const GestureTree: React.FC = () => {
             </div>
 
             <div className="mt-3 space-y-1.5">
-              {scoreRows.map(({ key, label }) => (
+              {SCORE_ROWS.map(({ key, label }) => (
                 <div key={key} className="flex items-center gap-2">
                   <span className="w-8 text-[10px] text-gray-400">{label}</span>
                   <div className="h-1 flex-1 overflow-hidden rounded-full bg-white/10">
