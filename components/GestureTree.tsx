@@ -197,7 +197,9 @@ const GestureTree: React.FC = () => {
   });
   const [confidence, setConfidence] = useState(0);
   const [snowEnabled, setSnowEnabled] = useState(false);
-  const [showHandPreview, setShowHandPreview] = useState(true);
+  const [showHandPreview, setShowHandPreview] = useState(
+    () => (typeof window === 'undefined' ? true : window.innerWidth >= 768)
+  );
   const [showGuide, setShowGuide] = useState(
     () => (typeof window === 'undefined' ? true : window.innerWidth >= 768)
   );
