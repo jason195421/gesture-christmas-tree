@@ -43,16 +43,31 @@ const clamp = (v: number, min: number, max: number) =>
 const particleVertexShader = `
   attribute float size;
   attribute float alpha;
+  attribute float seed;
+  attribute float kind;
+  uniform float time;
   varying vec3 vColor;
   varying float vAlpha;
-  varying float vSize;
+  varying float vSeed;
+  varying float vKind;
+  varying float vDepth;
 
   void main() {
     vColor = color;
     vAlpha = alpha;
-    vSize = size;
+    vSeed = seed;
+    vKind = kind;
 
-    vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+    vec3 pos = position;
+
+    // Gentle wind sway, strongest near the treetop. Done on the GPU so the
+    // CPU physics loop stays cheap.
+    float heightFactor = clamp((position.y + 12.5) / 25.0, 0.0, 1.0);
+    pos.x += sin(time * 0.9 + position.y * 0.28 + seed * 6.2831) * 0.14 * heightFactor;
+    pos.z += cos(time * 0.7 + position.y * 0.22 + seed * 3.1415) * 0.10 * heightFactor;
+
+    vec4 mvPosition = modelViewMatrix * vec4(pos, 1.0);
+    vDepth = -mvPosition.z;
     gl_PointSize = size * (300.0 / -mvPosition.z);
     gl_Position = projectionMatrix * mvPosition;
   }
@@ -62,73 +77,326 @@ const particleFragmentShader = `
   uniform float time;
   varying vec3 vColor;
   varying float vAlpha;
-  varying float vSize;
+  varying float vSeed;
+  varying float vKind;
+  varying float vDepth;
 
   void main() {
-    vec2 center = gl_PointCoord - vec2(0.5);
-    float dist = length(center);
+    vec2 uv = gl_PointCoord - vec2(0.5);
+    float dist = length(uv);
 
-    float alpha = vAlpha * (1.0 - smoothstep(0.0, 0.6, dist));
+    // Bright core plus a wide soft halo gives each particle a lamp-like falloff.
+    float core = 1.0 - smoothstep(0.0, 0.18, dist);
+    float halo = 1.0 - smoothstep(0.0, 0.5, dist);
+    float shape = halo * 0.55 + core * 0.75;
 
-    float twinkle1 = sin(time * 4.0 + vSize * 15.0) * 0.4 + 0.6;
-    float twinkle2 = sin(time * 6.5 + vSize * 8.0) * 0.3 + 0.7;
-    float twinkle3 = sin(time * 2.0 + vSize * 20.0) * 0.2 + 0.8;
-    float combinedTwinkle = (twinkle1 + twinkle2 + twinkle3) / 3.0;
+    float phase = vSeed * 6.2831;
 
-    float isGold = step(0.5, vColor.r + vColor.g - vColor.b);
-    vec3 goldenBoost = vec3(1.0, 0.9, 0.6);
-    vec3 colorBoost = mix(vColor, vColor * goldenBoost, isGold * 0.6);
+    // Foliage: soft asynchronous shimmer.
+    float foliageTwinkle = 0.72 + 0.28 * sin(time * (2.0 + vSeed * 3.0) + phase);
+    // Garland: a travelling chase of light running up the spiral.
+    float garlandChase = 0.35 + 0.65 * pow(0.5 + 0.5 * sin(time * 3.2 - vSeed * 42.0), 3.0);
+    // Ornaments: slow, steady breathing.
+    float ornamentGlow = 0.85 + 0.15 * sin(time * 1.6 + phase);
 
-    vec3 sparkleColor = colorBoost * (1.0 + combinedTwinkle * 0.8);
+    float isGarland = step(0.5, vKind) * step(vKind, 1.5);
+    float isOrnament = step(1.5, vKind) * step(vKind, 2.5);
+    float twinkle = mix(foliageTwinkle, garlandChase, isGarland);
+    twinkle = mix(twinkle, ornamentGlow, isOrnament);
 
-    float innerGlow = 1.0 - smoothstep(0.0, 0.3, dist);
-    sparkleColor += vec3(1.0, 1.0, 1.0) * innerGlow * 0.3;
+    // Far side of the tree reads dimmer, which gives the cone real volume.
+    float depthFade = mix(0.42, 1.0, smoothstep(48.0, 22.0, vDepth));
 
-    alpha *= (0.8 + combinedTwinkle * 0.4);
+    vec3 sparkleColor = vColor * (0.75 + twinkle * 0.9) * depthFade;
+    sparkleColor += vec3(1.0) * core * 0.35 * twinkle;
+
+    float alpha = vAlpha * shape * (0.55 + twinkle * 0.6) * depthFade;
+
+    // Ornaments get a subtle four-point flare.
+    if (isOrnament > 0.5) {
+      float flare = max(0.0, 1.0 - abs(uv.x) * 9.0) * max(0.0, 1.0 - abs(uv.y) * 1.6)
+                  + max(0.0, 1.0 - abs(uv.y) * 9.0) * max(0.0, 1.0 - abs(uv.x) * 1.6);
+      alpha += flare * 0.35;
+    }
 
     gl_FragColor = vec4(sparkleColor, alpha);
   }
 `;
 
-// 3D Noise function for explosion state
-function noise3D(x: number, y: number, z: number): number {
-  const n = Math.sin(x * 12.9898 + y * 78.233 + z * 37.719) * 43758.5453;
-  return n - Math.floor(n);
+// Distant background stars: static, cheap, and independent of the tree.
+const starfieldVertexShader = `
+  attribute float size;
+  attribute float seed;
+  uniform float time;
+  varying float vTwinkle;
+
+  void main() {
+    vTwinkle = 0.55 + 0.45 * sin(time * (0.6 + seed * 1.8) + seed * 40.0);
+    vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+    gl_PointSize = size;
+    gl_Position = projectionMatrix * mvPosition;
+  }
+`;
+
+const starfieldFragmentShader = `
+  varying float vTwinkle;
+
+  void main() {
+    float dist = length(gl_PointCoord - vec2(0.5));
+    float alpha = (1.0 - smoothstep(0.0, 0.5, dist)) * vTwinkle;
+    gl_FragColor = vec4(vec3(0.82, 0.9, 1.0) * alpha, alpha);
+  }
+`;
+
+// Particle roles. Each role gets its own shape, motion and colour treatment.
+const ROLE_FOLIAGE = 0;
+const ROLE_GARLAND = 1;
+const ROLE_ORNAMENT = 2;
+const ROLE_SPARKLE = 3;
+
+const TAU = Math.PI * 2;
+const TIERS = 9;
+const TIER_SPACING = (TREE_HEIGHT * 0.98) / (TIERS - 1);
+
+// Tiers run from the wide skirt at the bottom to a point at the top.
+const tierRadius = (tier: number) =>
+  TREE_RADIUS * Math.pow(1 - tier / (TIERS - 1), 0.92) * 0.96 + 0.5;
+const tierDroop = (tier: number) => 1.2 + 2.2 * (1 - tier / (TIERS - 1));
+const tierY = (tier: number) => -TREE_HEIGHT / 2 + tier * TIER_SPACING;
+const tierBranchCount = (tier: number) => 5 + Math.round((TIERS - tier) * 0.9);
+
+interface TreeLayout {
+  targetTree: Float32Array;
+  targetDust: Float32Array;
+  roles: Float32Array;
+  seeds: Float32Array;
+  sizes: Float32Array;
+  alphas: Float32Array;
 }
+
+/**
+ * Builds the tree as layered tiers of drooping branches instead of a plain
+ * cone, then adds a spiral garland, branch-tip ornaments and ambient dust.
+ * The dust targets form a round star cloud rather than a cube.
+ */
+export const buildTreeLayout = (): TreeLayout => {
+  const targetTree = new Float32Array(PARTICLE_COUNT * 3);
+  const targetDust = new Float32Array(PARTICLE_COUNT * 3);
+  const roles = new Float32Array(PARTICLE_COUNT);
+  const seeds = new Float32Array(PARTICLE_COUNT);
+  const sizes = new Float32Array(PARTICLE_COUNT);
+  const alphas = new Float32Array(PARTICLE_COUNT);
+
+  let index = 0;
+  const setTreePoint = (
+    x: number,
+    y: number,
+    z: number,
+    role: number,
+    seed: number,
+    size: number,
+    alpha: number
+  ) => {
+    const i3 = index * 3;
+    targetTree[i3] = x;
+    targetTree[i3 + 1] = y;
+    targetTree[i3 + 2] = z;
+    roles[index] = role;
+    seeds[index] = seed;
+    sizes[index] = size;
+    alphas[index] = alpha;
+    index++;
+  };
+
+  // 1. Ornaments hang at the branch tips (plus a second one on the lower tiers).
+  for (let tier = 0; tier < TIERS; tier++) {
+    const count = tierBranchCount(tier);
+    const radius = tierRadius(tier);
+    const droop = tierDroop(tier);
+    const y0 = tierY(tier);
+
+    for (let b = 0; b < count; b++) {
+      const angle = (b / count) * TAU + tier * 0.83;
+      const tipR = radius * 0.97;
+      setTreePoint(
+        Math.cos(angle) * tipR,
+        y0 - droop * 0.98,
+        Math.sin(angle) * tipR,
+        ROLE_ORNAMENT,
+        Math.random(),
+        2.6 + Math.random() * 1.0,
+        1
+      );
+
+      if (tier <= 4) {
+        const midR = radius * 0.55;
+        const midAngle = angle + 0.12;
+        setTreePoint(
+          Math.cos(midAngle) * midR,
+          y0 - droop * 0.42,
+          Math.sin(midAngle) * midR,
+          ROLE_ORNAMENT,
+          Math.random(),
+          2.2 + Math.random() * 0.8,
+          0.95
+        );
+      }
+    }
+  }
+
+  // 2. Garland: two interleaved spirals that hug the branch-tip silhouette.
+  const GARLAND_PER_STRAND = 360;
+  const GARLAND_TURNS = 4.2;
+  for (let strand = 0; strand < 2; strand++) {
+    for (let i = 0; i < GARLAND_PER_STRAND; i++) {
+      const h = (i + Math.random() * 0.6) / GARLAND_PER_STRAND;
+      const tierFloat = h * (TIERS - 1);
+      const t0 = Math.min(TIERS - 2, Math.floor(tierFloat));
+      const frac = tierFloat - t0;
+
+      // Interpolate between neighbouring tiers so the ribbon follows the skirt.
+      const envelope =
+        tierRadius(t0) + (tierRadius(t0 + 1) - tierRadius(t0)) * frac;
+      const y =
+        tierY(t0) -
+        tierDroop(t0) * 0.98 +
+        (tierY(t0 + 1) -
+          tierDroop(t0 + 1) * 0.98 -
+          (tierY(t0) - tierDroop(t0) * 0.98)) *
+          frac;
+
+      const angle = h * GARLAND_TURNS * TAU + strand * Math.PI;
+      const r = envelope * 1.02 + (Math.random() - 0.5) * 0.3;
+      // The seed is the position along the spiral, so the shader can run a
+      // travelling chase of light up the garland.
+      setTreePoint(
+        Math.cos(angle) * r,
+        y + (Math.random() - 0.5) * 0.25,
+        Math.sin(angle) * r,
+        ROLE_GARLAND,
+        h + strand * 0.5,
+        1.3 + Math.random() * 0.6,
+        0.95
+      );
+    }
+  }
+
+  // 3. Ambient sparkles floating around the tree.
+  const SPARKLE_COUNT = 700;
+  for (let i = 0; i < SPARKLE_COUNT; i++) {
+    const angle = Math.random() * TAU;
+    const r = 3 + Math.random() * 15;
+    setTreePoint(
+      Math.cos(angle) * r,
+      -TREE_HEIGHT / 2 - 2 + Math.random() * (TREE_HEIGHT + 8),
+      Math.sin(angle) * r,
+      ROLE_SPARKLE,
+      Math.random(),
+      0.45 + Math.random() * 0.5,
+      0.35 + Math.random() * 0.45
+    );
+  }
+
+  // 4. Foliage: the remaining particles fill tiered, drooping branches.
+  const foliageCount = PARTICLE_COUNT - index;
+  for (let i = 0; i < foliageCount; i++) {
+    // Rejection sampling so wide lower tiers receive proportionally more particles.
+    let tier = 0;
+    for (let attempt = 0; attempt < 20; attempt++) {
+      tier = Math.floor(Math.random() * TIERS);
+      if (Math.random() < Math.pow(tierRadius(tier) / tierRadius(0), 1.15)) break;
+    }
+
+    const count = tierBranchCount(tier);
+    const radius = tierRadius(tier);
+    const droop = tierDroop(tier);
+    const along = Math.pow(Math.random(), 0.7);
+    const angle =
+      (Math.floor(Math.random() * count) / count) * TAU +
+      tier * 0.83 +
+      (Math.random() - 0.5) * 0.5 * along;
+    const r = radius * (0.1 + 0.9 * along);
+    const y = tierY(tier) - Math.pow(along, 1.5) * droop + (Math.random() - 0.5) * 1.0;
+    const lateral = (Math.random() - 0.5) * (0.5 + 1.4 * along) * (radius / TREE_RADIUS) * 2;
+
+    setTreePoint(
+      Math.cos(angle) * r - Math.sin(angle) * lateral,
+      y,
+      Math.sin(angle) * r + Math.cos(angle) * lateral,
+      ROLE_FOLIAGE,
+      Math.random(),
+      0.75 + Math.random() * 0.75,
+      0.55 + Math.random() * 0.4
+    );
+  }
+
+  // Dust targets: a round, slightly flattened star cloud.
+  for (let i = 0; i < PARTICLE_COUNT; i++) {
+    const i3 = i * 3;
+    const radius = 12 + Math.random() * 26;
+    const theta = Math.random() * TAU;
+    const phi = Math.acos(2 * Math.random() - 1);
+    targetDust[i3] = radius * Math.sin(phi) * Math.cos(theta);
+    targetDust[i3 + 1] = radius * Math.cos(phi) * 0.8;
+    targetDust[i3 + 2] = radius * Math.sin(phi) * Math.sin(theta);
+  }
+
+  return { targetTree, targetDust, roles, seeds, sizes, alphas };
+};
 
 /** Deterministic per-particle seeds keep the tree looking stable across theme switches. */
 const fillThemeColors = (
   colors: Float32Array,
   themeIndex: number,
-  seeds: number[]
+  roles: Float32Array,
+  seeds: Float32Array
 ) => {
-  const gold = new THREE.Color(0xffd700);
-  const white = new THREE.Color(0xffffff);
-  const red = new THREE.Color(0xff6b6b);
-  const green = new THREE.Color(0x4ecdc4);
-  const blue = new THREE.Color(0x4169e1);
-  const silver = new THREE.Color(0xc0c0c0);
-  const pink = new THREE.Color(0xff69b4);
-  const purple = new THREE.Color(0x9370db);
+  const palettes = [
+    {
+      // 经典圣诞: keeps the signature golden glow, with real evergreen depth.
+      foliage: [0xffd700, 0x2fbf71, 0x14804a, 0xfff4d6],
+      foliageScale: [1.45, 1.0, 0.9, 1.25],
+      garland: [0xfff1c9, 0xffc93c],
+      ornament: [0xff3b3b, 0xffc93c, 0xffffff],
+      sparkle: 0xffffff,
+    },
+    {
+      // 冰雪奇缘
+      foliage: [0xffffff, 0x7cc4ff, 0x3f7fd6, 0xdff4ff],
+      foliageScale: [1.3, 1.2, 1.1, 1.3],
+      garland: [0xdff4ff, 0x9ad8ff],
+      ornament: [0x9ad8ff, 0xffffff, 0x4f8dff],
+      sparkle: 0xe8f6ff,
+    },
+    {
+      // 梦幻粉紫
+      foliage: [0xff7eb6, 0x9b6bff, 0x6a3fd6, 0xffe3f4],
+      foliageScale: [1.25, 1.2, 1.1, 1.3],
+      garland: [0xffe3f4, 0xff9ad0],
+      ornament: [0xff5fa8, 0xffd166, 0xc69bff],
+      sparkle: 0xfff0fa,
+    },
+  ];
+
+  const palette = palettes[themeIndex] ?? palettes[0];
   const temp = new THREE.Color();
 
   for (let i = 0; i < PARTICLE_COUNT; i++) {
     const i3 = i * 3;
-    const rand = seeds[i] ?? Math.random();
+    const rand = seeds[i];
+    const role = roles[i];
 
-    if (themeIndex === 0) {
-      if (rand > 0.7) temp.copy(white).multiplyScalar(1.3);
-      else if (rand > 0.4) temp.copy(gold).multiplyScalar(1.5);
-      else if (rand > 0.25) temp.copy(red).multiplyScalar(1.2);
-      else temp.copy(green);
-    } else if (themeIndex === 1) {
-      if (rand > 0.6) temp.copy(white).multiplyScalar(1.4);
-      else if (rand > 0.3) temp.copy(blue).multiplyScalar(1.5);
-      else temp.copy(silver).multiplyScalar(1.3);
+    if (role === ROLE_FOLIAGE) {
+      // Weighted towards the first two entries so the theme hue dominates.
+      const pick = rand < 0.34 ? 0 : rand < 0.62 ? 1 : rand < 0.9 ? 2 : 3;
+      temp.setHex(palette.foliage[pick]).multiplyScalar(palette.foliageScale[pick]);
+    } else if (role === ROLE_GARLAND) {
+      temp.setHex(palette.garland[rand > 0.5 ? 0 : 1]).multiplyScalar(1.6);
+    } else if (role === ROLE_ORNAMENT) {
+      const pick = rand < 0.45 ? 0 : rand < 0.8 ? 1 : 2;
+      temp.setHex(palette.ornament[pick]).multiplyScalar(1.35);
     } else {
-      if (rand > 0.6) temp.copy(white).multiplyScalar(1.4);
-      else if (rand > 0.3) temp.copy(pink).multiplyScalar(1.5);
-      else temp.copy(purple).multiplyScalar(1.3);
+      temp.setHex(palette.sparkle).multiplyScalar(0.8 + rand * 0.6);
     }
 
     colors[i3] = temp.r;
@@ -220,7 +488,6 @@ const GestureTree: React.FC = () => {
   const uiFrameRef = useRef(0);
   const timeRef = useRef(0);
   const colorThemeRef = useRef(0);
-  const colorSeedsRef = useRef<number[]>([]);
   const snowEnabledRef = useRef(false);
   const showHandPreviewRef = useRef(true);
   const starFlashRef = useRef(0);
@@ -246,19 +513,31 @@ const GestureTree: React.FC = () => {
   // Particle system data
   const positionsRef = useRef<Float32Array | null>(null);
   const velocitiesRef = useRef<Float32Array | null>(null);
-  const targetTreeRef = useRef<Float32Array | null>(null);
-  const targetExplodedRef = useRef<Float32Array | null>(null);
-  const sizesRef = useRef<Float32Array | null>(null);
-  const alphasRef = useRef<Float32Array | null>(null);
+  const layoutRef = useRef<TreeLayout | null>(null);
 
   // 1. Initialize Three.js with Post-Processing
   useEffect(() => {
     if (!containerRef.current) return;
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x000000);
-    scene.fog = new THREE.FogExp2(0x000000, 0.02);
+    scene.fog = new THREE.FogExp2(0x05060f, 0.02);
     sceneRef.current = scene;
+
+    // Deep night gradient instead of flat black.
+    const bgCanvas = document.createElement('canvas');
+    bgCanvas.width = 4;
+    bgCanvas.height = 256;
+    const bgCtx = bgCanvas.getContext('2d');
+    if (bgCtx) {
+      const grad = bgCtx.createLinearGradient(0, 0, 0, 256);
+      grad.addColorStop(0, '#0b1330');
+      grad.addColorStop(0.45, '#070a1c');
+      grad.addColorStop(1, '#020308');
+      bgCtx.fillStyle = grad;
+      bgCtx.fillRect(0, 0, 4, 256);
+    }
+    const backgroundTexture = new THREE.CanvasTexture(bgCanvas);
+    scene.background = backgroundTexture;
 
     const camera = new THREE.PerspectiveCamera(
       60,
@@ -296,57 +575,22 @@ const GestureTree: React.FC = () => {
     const geometry = new THREE.BufferGeometry();
     const positions = new Float32Array(PARTICLE_COUNT * 3);
     const velocities = new Float32Array(PARTICLE_COUNT * 3);
-    const targetTree = new Float32Array(PARTICLE_COUNT * 3);
-    const targetExploded = new Float32Array(PARTICLE_COUNT * 3);
     const colors = new Float32Array(PARTICLE_COUNT * 3);
-    const sizes = new Float32Array(PARTICLE_COUNT);
-    const alphas = new Float32Array(PARTICLE_COUNT);
 
-    colorSeedsRef.current = Array.from({ length: PARTICLE_COUNT }, () => Math.random());
-    fillThemeColors(colors, 0, colorSeedsRef.current);
+    const layout = buildTreeLayout();
+    layoutRef.current = layout;
+    fillThemeColors(colors, 0, layout.roles, layout.seeds);
 
-    for (let i = 0; i < PARTICLE_COUNT; i++) {
-      const i3 = i * 3;
-      const layerPct = i / PARTICLE_COUNT;
-      const randomCheck = Math.random();
-
-      let actualLayerPct: number;
-      if (randomCheck > 1 - layerPct * 0.7) {
-        actualLayerPct = Math.random() * 0.5;
-      } else {
-        actualLayerPct = Math.floor(layerPct * 12) / 12;
-      }
-
-      const linearFactor = 1 - actualLayerPct;
-      const curvedFactor = Math.pow(1 - actualLayerPct, 1.3);
-      const layerRadiusMax = TREE_RADIUS * (linearFactor * 0.8 + curvedFactor * 0.2);
-      const angle = i * 2.399963229728653; // golden angle
-      const r = Math.max(0.2, layerRadiusMax) * Math.sqrt(Math.random());
-
-      let y = -TREE_HEIGHT / 2 + actualLayerPct * TREE_HEIGHT - r * 0.4;
-      const depthJitter = (Math.random() - 0.5) * (0.8 + actualLayerPct * 1.2);
-
-      targetTree[i3] = Math.cos(angle) * r + depthJitter * 0.3;
-      targetTree[i3 + 1] = y + (Math.random() - 0.5) * 0.6;
-      targetTree[i3 + 2] = Math.sin(angle) * r + depthJitter * 0.3;
-
-      const spread = 60;
-      targetExploded[i3] = (noise3D(i, 0, 0) - 0.5) * spread;
-      targetExploded[i3 + 1] = (noise3D(0, i, 0) - 0.5) * spread;
-      targetExploded[i3 + 2] = (noise3D(0, 0, i) - 0.5) * spread;
-
-      positions[i3] = targetExploded[i3];
-      positions[i3 + 1] = targetExploded[i3 + 1];
-      positions[i3 + 2] = targetExploded[i3 + 2];
-
-      sizes[i] = 0.8 + Math.random() * 0.6;
-      alphas[i] = 0.7 + Math.random() * 0.3;
+    for (let i = 0; i < PARTICLE_COUNT * 3; i++) {
+      positions[i] = layout.targetDust[i];
     }
 
     geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3).setUsage(THREE.DynamicDrawUsage));
     geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-    geometry.setAttribute('size', new THREE.BufferAttribute(sizes, 1));
-    geometry.setAttribute('alpha', new THREE.BufferAttribute(alphas, 1));
+    geometry.setAttribute('size', new THREE.BufferAttribute(layout.sizes, 1));
+    geometry.setAttribute('alpha', new THREE.BufferAttribute(layout.alphas, 1));
+    geometry.setAttribute('seed', new THREE.BufferAttribute(layout.seeds, 1));
+    geometry.setAttribute('kind', new THREE.BufferAttribute(layout.roles, 1));
 
     const material = new THREE.ShaderMaterial({
       uniforms: { time: { value: 0 } },
@@ -369,10 +613,62 @@ const GestureTree: React.FC = () => {
 
     positionsRef.current = positions;
     velocitiesRef.current = velocities;
-    targetTreeRef.current = targetTree;
-    targetExplodedRef.current = targetExploded;
-    sizesRef.current = sizes;
-    alphasRef.current = alphas;
+
+    // Distant starfield: static geometry, twinkling in the shader.
+    const STAR_COUNT = 1400;
+    const starGeometry = new THREE.BufferGeometry();
+    const starPositions = new Float32Array(STAR_COUNT * 3);
+    const starSizes = new Float32Array(STAR_COUNT);
+    const starSeeds = new Float32Array(STAR_COUNT);
+    for (let i = 0; i < STAR_COUNT; i++) {
+      const radius = 150 + Math.random() * 150;
+      const theta = Math.random() * TAU;
+      const phi = Math.acos(2 * Math.random() - 1);
+      starPositions[i * 3] = radius * Math.sin(phi) * Math.cos(theta);
+      starPositions[i * 3 + 1] = radius * Math.cos(phi);
+      starPositions[i * 3 + 2] = radius * Math.sin(phi) * Math.sin(theta);
+      starSizes[i] = 1.5 + Math.pow(Math.random(), 3) * 2.5;
+      starSeeds[i] = Math.random();
+    }
+    starGeometry.setAttribute('position', new THREE.BufferAttribute(starPositions, 3));
+    starGeometry.setAttribute('size', new THREE.BufferAttribute(starSizes, 1));
+    starGeometry.setAttribute('seed', new THREE.BufferAttribute(starSeeds, 1));
+    const starfieldMaterial = new THREE.ShaderMaterial({
+      uniforms: { time: { value: 0 } },
+      vertexShader: starfieldVertexShader,
+      fragmentShader: starfieldFragmentShader,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      transparent: true,
+    });
+    const starfield = new THREE.Points(starGeometry, starfieldMaterial);
+    scene.add(starfield);
+
+    // Warm light pool under the tree.
+    const glowCanvas = document.createElement('canvas');
+    glowCanvas.width = 256;
+    glowCanvas.height = 256;
+    const glowCtx = glowCanvas.getContext('2d');
+    if (glowCtx) {
+      const glowGrad = glowCtx.createRadialGradient(128, 128, 0, 128, 128, 128);
+      glowGrad.addColorStop(0, 'rgba(255, 214, 140, 0.55)');
+      glowGrad.addColorStop(0.5, 'rgba(255, 170, 90, 0.18)');
+      glowGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      glowCtx.fillStyle = glowGrad;
+      glowCtx.fillRect(0, 0, 256, 256);
+    }
+    const glowTexture = new THREE.CanvasTexture(glowCanvas);
+    const glowMaterial = new THREE.SpriteMaterial({
+      map: glowTexture,
+      blending: THREE.AdditiveBlending,
+      transparent: true,
+      opacity: 0.2,
+      depthWrite: false,
+    });
+    const groundGlow = new THREE.Sprite(glowMaterial);
+    groundGlow.scale.set(46, 16, 1);
+    groundGlow.position.set(0, -TREE_HEIGHT / 2 - 7, 0);
+    scene.add(groundGlow);
 
     // Tree-top star
     const starCanvas = document.createElement('canvas');
@@ -442,10 +738,12 @@ const GestureTree: React.FC = () => {
 
     // Animation Loop with Physics
     let animationFrameId: number;
-    const GRAVITY_STRENGTH = 0.35;
-    const EXPLOSION_STRENGTH = 0.25;
-    const DAMPING = 0.9;
-    const BROWN_MOTION = 0.03;
+    const GATHER_K = 0.06;
+    const SCATTER_K = 0.022;
+    const DAMPING = 0.88;
+    const BROWN_MOTION = 0.028;
+    const SWIRL = 0.012;
+    const ORBIT = 0.0006;
 
     const animate = () => {
       animationFrameId = requestAnimationFrame(animate);
@@ -455,55 +753,73 @@ const GestureTree: React.FC = () => {
 
       const positions = positionsRef.current!;
       const velocities = velocitiesRef.current!;
-      const targetTree = targetTreeRef.current!;
-      const targetExploded = targetExplodedRef.current!;
+      const { targetTree, targetDust, seeds } = layoutRef.current!;
       const shader = particlesRef.current!.material as THREE.ShaderMaterial;
 
       shader.uniforms.time.value = timeRef.current;
+      starfieldMaterial.uniforms.time.value = timeRef.current;
+      starfield.rotation.y += 0.0002;
 
       // Frame-rate independent smoothing of pinch strength (no per-frame GSAP tweens).
       pinchStrengthRef.current +=
         (pinchTargetRef.current - pinchStrengthRef.current) * 0.12;
       const pinchStrength = pinchStrengthRef.current;
+      const free = 1 - pinchStrength;
       const isPinching = pinchTargetRef.current > 0.5;
 
+      // The tree and the dust cloud are blended by a spring-damper system, so
+      // the transition between them is a continuous morph rather than a switch.
       for (let i = 0; i < PARTICLE_COUNT; i++) {
         const i3 = i * 3;
         const x = positions[i3];
         const y = positions[i3 + 1];
         const z = positions[i3 + 2];
 
-        const target = pinchStrength > 0.01 ? targetTree : targetExploded;
-        const force = pinchStrength > 0.01
-          ? GRAVITY_STRENGTH * pinchStrength
-          : EXPLOSION_STRENGTH;
+        // Per-particle stiffness staggers arrival, which looks far less rigid.
+        const stiffness = 0.7 + 0.6 * seeds[i];
+        const kTree = GATHER_K * pinchStrength * stiffness;
+        const kDust = SCATTER_K * free * stiffness;
 
-        const dx = target[i3] - x;
-        const dy = target[i3 + 1] - y;
-        const dz = target[i3 + 2] - z;
-        const dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
+        const dtx = targetTree[i3] - x;
+        const dty = targetTree[i3 + 1] - y;
+        const dtz = targetTree[i3 + 2] - z;
+        const ddx = targetDust[i3] - x;
+        const ddy = targetDust[i3 + 1] - y;
+        const ddz = targetDust[i3 + 2] - z;
 
-        if (dist > 0.01) {
-          velocities[i3] += (dx / dist) * force;
-          velocities[i3 + 1] += (dy / dist) * force;
-          velocities[i3 + 2] += (dz / dist) * force;
+        let vx = velocities[i3] + dtx * kTree + ddx * kDust;
+        let vy = velocities[i3 + 1] + dty * kTree + ddy * kDust;
+        let vz = velocities[i3 + 2] + dtz * kTree + ddz * kDust;
+
+        // A light vortex while gathering, so particles spiral into place.
+        vx += -dtz * SWIRL * pinchStrength;
+        vz += dtx * SWIRL * pinchStrength;
+
+        if (free > 0.01) {
+          vx += (Math.random() - 0.5) * BROWN_MOTION * free;
+          vy += (Math.random() - 0.5) * BROWN_MOTION * free;
+          vz += (Math.random() - 0.5) * BROWN_MOTION * free;
+          // Slow orbital drift turns the dust cloud into a rotating galaxy.
+          vx += -z * ORBIT * free;
+          vz += x * ORBIT * free;
         }
 
-        if (pinchStrength <= 0.01) {
-          velocities[i3] += (Math.random() - 0.5) * BROWN_MOTION;
-          velocities[i3 + 1] += (Math.random() - 0.5) * BROWN_MOTION;
-          velocities[i3 + 2] += (Math.random() - 0.5) * BROWN_MOTION;
-        }
+        vx *= DAMPING;
+        vy *= DAMPING;
+        vz *= DAMPING;
 
-        velocities[i3] *= DAMPING;
-        velocities[i3 + 1] *= DAMPING;
-        velocities[i3 + 2] *= DAMPING;
+        velocities[i3] = vx;
+        velocities[i3 + 1] = vy;
+        velocities[i3 + 2] = vz;
 
-        positions[i3] += velocities[i3];
-        positions[i3 + 1] += velocities[i3 + 1];
-        positions[i3 + 2] += velocities[i3 + 2];
+        positions[i3] = x + vx;
+        positions[i3 + 1] = y + vy;
+        positions[i3 + 2] = z + vz;
       }
       geometry.attributes.position.needsUpdate = true;
+
+      // The light pool under the tree fades in as the tree forms.
+      glowMaterial.opacity = 0.18 + 0.5 * pinchStrength;
 
       // Star + trunk follow the fist state directly.
       if (starRef.current) {
@@ -637,12 +953,18 @@ const GestureTree: React.FC = () => {
       fireworksRef.current = [];
       geometry.dispose();
       material.dispose();
+      starGeometry.dispose();
+      starfieldMaterial.dispose();
+      backgroundTexture.dispose();
+      glowTexture.dispose();
+      glowMaterial.dispose();
       starMaterial.dispose();
       starTexture.dispose();
       trunkGeometry.dispose();
       trunkMaterial.dispose();
       snowGeometry.dispose();
       snowMaterial.dispose();
+      layoutRef.current = null;
     };
   }, []);
 
@@ -669,9 +991,14 @@ const GestureTree: React.FC = () => {
       colorThemeRef.current = next;
       setCurrentTheme(THEMES[next].name);
 
-      if (particlesRef.current) {
+      if (particlesRef.current && layoutRef.current) {
         const colors = particlesRef.current.geometry.attributes.color.array as Float32Array;
-        fillThemeColors(colors, next, colorSeedsRef.current);
+        fillThemeColors(
+          colors,
+          next,
+          layoutRef.current.roles,
+          layoutRef.current.seeds
+        );
         particlesRef.current.geometry.attributes.color.needsUpdate = true;
       }
       if (starRef.current) {
