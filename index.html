@@ -2,13 +2,21 @@
 <html lang="zh-CN">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover"
+    />
     <title>Gesture Christmas Tree · 手势控制 3D 粒子圣诞树</title>
     <meta
       name="description"
       content="用摄像头手势控制 3D 粒子圣诞树：握拳聚合、张开散开、移动旋转，1/2/3 根手指切换主题、飘雪与烟花。"
     />
     <meta name="theme-color" content="#050505" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="圣诞树" />
+    <meta name="format-detection" content="telephone=no" />
     <script src="https://cdn.tailwindcss.com"></script>
     <!-- Three.js CDN -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/0.160.0/three.min.js" crossorigin="anonymous"></script>
@@ -26,7 +34,20 @@
       });
     </script>
     <style>
-      body { margin: 0; overflow: hidden; background-color: #050505; -webkit-font-smoothing: antialiased; }
+      /* Mobile-first: no rubber-banding, no pinch zoom, no text selection. */
+      html, body {
+        margin: 0;
+        height: 100%;
+        overflow: hidden;
+        overscroll-behavior: none;
+        background-color: #050505;
+        -webkit-font-smoothing: antialiased;
+        -webkit-tap-highlight-color: transparent;
+        -webkit-touch-callout: none;
+        user-select: none;
+        -webkit-user-select: none;
+        touch-action: none;
+      }
     </style>
 </head>
   <body>

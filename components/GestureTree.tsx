@@ -44,6 +44,12 @@ const GESTURE_GUIDE = [
 const clamp = (v: number, min: number, max: number) =>
   Math.max(min, Math.min(max, v));
 
+/** True on phones and tablets, where the lite hand model keeps the frame rate up. */
+const isCoarsePointer = () =>
+  typeof window !== 'undefined' &&
+  typeof window.matchMedia === 'function' &&
+  window.matchMedia('(pointer: coarse)').matches;
+
 // Custom Shader Material for glowing particles
 const particleVertexShader = `
   attribute float size;
@@ -622,9 +628,21 @@ const GestureTree: React.FC = () => {
       0.1,
       1000
     );
-    camera.position.set(0, 0, 35);
     camera.lookAt(0, 0, 0);
     cameraRef.current = camera;
+
+    // Pull the camera back until the whole tree fits. On a portrait phone the
+    // horizontal field of view is narrow, so a fixed distance would crop the
+    // branches; this keeps the silhouette fully visible at any aspect ratio.
+    const fitCamera = () => {
+      const aspect = window.innerWidth / Math.max(1, window.innerHeight);
+      const halfV = THREE.MathUtils.degToRad(camera.fov / 2);
+      const halfH = Math.atan(Math.tan(halfV) * aspect);
+      const verticalNeed = (TREE_HEIGHT / 2 + 7.5) / Math.tan(halfV);
+      const horizontalNeed = (TREE_RADIUS + 4) / Math.tan(halfH);
+      camera.position.set(0, 0, Math.max(verticalNeed, horizontalNeed));
+    };
+    fitCamera();
 
     const renderer = new THREE.WebGLRenderer({
       antialias: true,
@@ -986,6 +1004,7 @@ const GestureTree: React.FC = () => {
       if (!cameraRef.current || !rendererRef.current || !composerRef.current) return;
       cameraRef.current.aspect = window.innerWidth / window.innerHeight;
       cameraRef.current.updateProjectionMatrix();
+      fitCamera();
       rendererRef.current.setSize(window.innerWidth, window.innerHeight);
       composerRef.current.setSize(window.innerWidth, window.innerHeight);
     };
@@ -1198,7 +1217,9 @@ const GestureTree: React.FC = () => {
 
         handsInstance.setOptions({
           maxNumHands: 1,
-          modelComplexity: 1,
+          // The full model is fine on desktop; on touch devices the lite model
+          // roughly halves inference time, which keeps the frame rate usable.
+          modelComplexity: isCoarsePointer() ? 0 : 1,
           minDetectionConfidence: 0.6,
           minTrackingConfidence: 0.6,
         });
@@ -1314,6 +1335,8 @@ const GestureTree: React.FC = () => {
             },
             width: 640,
             height: 480,
+            // Phones default to the rear camera; gestures need the front one.
+            facingMode: 'user',
           });
           await cameraInstance.start();
           if (isMounted) setCameraStatus('ACTIVE');
@@ -1352,7 +1375,15 @@ const GestureTree: React.FC = () => {
       {/* Soft vignette to focus the eye on the tree */}
       <div className="pointer-events-none absolute inset-0 z-[5] bg-[radial-gradient(circle_at_center,transparent_55%,rgba(0,0,0,0.6)_100%)]" />
 
-      <div className="absolute top-0 left-0 w-full h-full z-10 pointer-events-none p-4 sm:p-6">
+      <div
+        className="absolute top-0 left-0 w-full h-full z-10 pointer-events-none"
+        style={{
+          paddingTop: 'max(1rem, env(safe-area-inset-top))',
+          paddingRight: 'max(1rem, env(safe-area-inset-right))',
+          paddingBottom: 'max(1rem, env(safe-area-inset-bottom))',
+          paddingLeft: 'max(1rem, env(safe-area-inset-left))',
+        }}
+      >
         {/* Top row: brand + guide on the left, system status on the right */}
         <div className="flex items-start justify-between gap-4">
           <div className="flex flex-col gap-3 w-full max-w-[22rem]">
@@ -1360,7 +1391,7 @@ const GestureTree: React.FC = () => {
               <div className="text-[10px] uppercase tracking-[0.3em] text-yellow-400/70">
                 Interactive · WebGL
               </div>
-              <h1 className="mt-1 text-2xl sm:text-3xl font-bold leading-tight text-transparent bg-clip-text bg-gradient-to-r from-yellow-200 via-yellow-400 to-yellow-600">
+              <h1 className="mt-1 text-lg sm:text-3xl font-bold leading-tight text-transparent bg-clip-text bg-gradient-to-r from-yellow-200 via-yellow-400 to-yellow-600">
                 Gesture Christmas Tree
               </h1>
             </div>
@@ -1399,7 +1430,7 @@ const GestureTree: React.FC = () => {
             </button>
           </div>
 
-          <div className={`${PANEL_CLASS} w-44 sm:w-48 px-4 py-3 shrink-0`}>
+          <div className={`${PANEL_CLASS} w-36 sm:w-48 px-3 py-3 sm:px-4 shrink-0`}>
             <div className={SECTION_LABEL_CLASS}>系统状态</div>
             <div className="mt-2 space-y-2 text-xs">
               <div className="flex items-center justify-between gap-3">
@@ -1442,7 +1473,7 @@ const GestureTree: React.FC = () => {
 
         {/* Bottom-left: live gesture recognition HUD */}
         <div className="absolute bottom-4 left-4 sm:bottom-6 sm:left-6 flex flex-col gap-2">
-          <div className={`${PANEL_CLASS} w-56 p-3`}>
+          <div className={`${PANEL_CLASS} w-48 sm:w-56 p-3`}>
             <div className="flex items-center justify-between">
               <span className={SECTION_LABEL_CLASS}>识别结果</span>
               <span className="text-[10px] font-mono text-gray-400">
@@ -1510,7 +1541,7 @@ const GestureTree: React.FC = () => {
           </div>
 
           {showHandPreview && (
-            <div className={`${PANEL_CLASS} w-56 p-2`}>
+            <div className={`${PANEL_CLASS} w-48 sm:w-56 p-2`}>
               <canvas
                 ref={handCanvasRef}
                 width={208}
@@ -1529,7 +1560,7 @@ const GestureTree: React.FC = () => {
             ${interactionState === 'PINCHING' ? 'scale-100 opacity-100' : 'scale-75 opacity-0'}
           `}
         >
-          <div className="text-4xl sm:text-6xl font-black tracking-tight text-transparent bg-clip-text bg-gradient-to-b from-yellow-50 via-yellow-200 to-yellow-500 drop-shadow-[0_0_30px_rgba(255,215,0,0.6)]">
+          <div className="whitespace-nowrap text-3xl sm:text-6xl font-black tracking-tight text-transparent bg-clip-text bg-gradient-to-b from-yellow-50 via-yellow-200 to-yellow-500 drop-shadow-[0_0_30px_rgba(255,215,0,0.6)]">
             MERRY CHRISTMAS
           </div>
           <div className="mt-2 text-[11px] uppercase tracking-[0.4em] text-yellow-200/70">

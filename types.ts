@@ -27,7 +27,12 @@ declare global {
     Hands: new (config: { locateFile: (file: string) => string }) => HandsInterface;
     Camera: new (
       videoElement: HTMLVideoElement,
-      config: { onFrame: () => Promise<void>; width: number; height: number }
+      config: {
+        onFrame: () => Promise<void>;
+        width: number;
+        height: number;
+        facingMode?: string;
+      }
     ) => CameraInterface;
     CameraUtils?: any;
   }
