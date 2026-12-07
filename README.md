@@ -144,6 +144,7 @@ npm run build
 | **Three.js** | 3D 渲染引擎 |
 | **React** | UI 框架 |
 | **TypeScript** | 类型安全 |
+| **WebAssembly**（AssemblyScript） | 粒子物理内核 |
 | **MediaPipe Hands** | 手部关键点检测 |
 | **Vite** | 构建工具 |
 
@@ -165,15 +166,35 @@ npm run build
 ```text
 gesture-christmas-tree/
 ├── components/
-│   ├── GestureTree.tsx       # 主组件（Three.js + MediaPipe + 界面 HUD）
-│   └── gestureClassifier.ts  # 手势识别：尺度无关判定 + 平滑 + 迟滞状态机
-├── App.tsx                   # React 应用入口
-├── index.tsx                 # 应用初始化
-├── index.html                # 页面入口与 CDN 依赖
-├── types.ts                  # TypeScript 类型定义
-├── vite.config.ts            # Vite 配置（注意 base 需与仓库名一致）
-└── package.json              # 项目依赖
+│   ├── GestureTree.tsx            # 主组件（Three.js + MediaPipe + 界面 HUD）
+│   ├── gestureClassifier.ts       # 手势识别：尺度无关判定 + 平滑 + 迟滞状态机
+│   ├── particlePhysics.ts         # 粒子物理：WASM 加载 + JS 回退（同一套公式）
+│   └── particlePhysics.wasm.ts    # 由 scripts/build-wasm.mjs 生成的内嵌 WASM
+├── wasm/
+│   └── particle-physics.ts        # 物理内核源码（AssemblyScript → WebAssembly）
+├── scripts/
+│   └── build-wasm.mjs             # 编译内核并生成内嵌模块
+├── App.tsx                        # React 应用入口
+├── index.tsx                      # 应用初始化
+├── index.html                     # 页面入口与 CDN 依赖
+├── types.ts                       # TypeScript 类型定义
+├── vite.config.ts                 # Vite 配置（注意 base 需与仓库名一致）
+└── package.json                   # 项目依赖
 ```
+
+---
+
+## ⚡ 性能说明
+
+- **粒子物理跑在 WebAssembly 里**：`wasm/particle-physics.ts` 用 AssemblyScript 编写，编译产物内嵌为
+  `components/particlePhysics.wasm.ts`（约 0.8 KB），无需额外打包插件；WebAssembly 不可用时自动回退到同公式的 JS 实现。
+- **零拷贝**：位置 / 速度缓冲区直接分配在 WASM 线性内存中，Three.js 的 `BufferAttribute` 直接读取该内存，每帧无复制、无 GC。
+- **稳定后跳帧**：内核返回最大粒子速度，圣诞树完全静止后跳过物理步进与缓冲区上传。
+- **修改内核后重新生成**：
+
+  ```bash
+  npm run build:wasm
+  ```
 
 ---
 

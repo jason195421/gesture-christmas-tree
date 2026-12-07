@@ -5,6 +5,11 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { Results } from '../types';
 import {
+  createParticlePhysics,
+  ParticlePhysics,
+  PHYSICS_CONSTANTS,
+} from './particlePhysics';
+import {
   FingerScores,
   GESTURE_LABELS,
   GestureName,
@@ -511,9 +516,10 @@ const GestureTree: React.FC = () => {
   const fireworksRef = useRef<any[]>([]);
 
   // Particle system data
-  const positionsRef = useRef<Float32Array | null>(null);
-  const velocitiesRef = useRef<Float32Array | null>(null);
   const layoutRef = useRef<TreeLayout | null>(null);
+  const physicsRef = useRef<ParticlePhysics | null>(null);
+  const lastStepPinchRef = useRef(-1);
+  const idleFramesRef = useRef(0);
 
   // 1. Initialize Three.js with Post-Processing
   useEffect(() => {
@@ -573,19 +579,24 @@ const GestureTree: React.FC = () => {
 
     // Particle System Setup
     const geometry = new THREE.BufferGeometry();
-    const positions = new Float32Array(PARTICLE_COUNT * 3);
-    const velocities = new Float32Array(PARTICLE_COUNT * 3);
     const colors = new Float32Array(PARTICLE_COUNT * 3);
 
     const layout = buildTreeLayout();
     layoutRef.current = layout;
     fillThemeColors(colors, 0, layout.roles, layout.seeds);
 
-    for (let i = 0; i < PARTICLE_COUNT * 3; i++) {
-      positions[i] = layout.targetDust[i];
-    }
+    // Positions and velocities live in the physics backend's memory, so the
+    // geometry reads them directly with no per-frame copy.
+    const physics = createParticlePhysics(
+      PARTICLE_COUNT,
+      layout.targetTree,
+      layout.targetDust,
+      layout.seeds,
+      PHYSICS_CONSTANTS
+    );
+    physicsRef.current = physics;
 
-    geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3).setUsage(THREE.DynamicDrawUsage));
+    geometry.setAttribute('position', new THREE.BufferAttribute(physics.positions, 3).setUsage(THREE.DynamicDrawUsage));
     geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
     geometry.setAttribute('size', new THREE.BufferAttribute(layout.sizes, 1));
     geometry.setAttribute('alpha', new THREE.BufferAttribute(layout.alphas, 1));
@@ -610,9 +621,6 @@ const GestureTree: React.FC = () => {
     treeGroup.position.y = 2;
     scene.add(treeGroup);
     treeGroupRef.current = treeGroup;
-
-    positionsRef.current = positions;
-    velocitiesRef.current = velocities;
 
     // Distant starfield: static geometry, twinkling in the shader.
     const STAR_COUNT = 1400;
@@ -738,12 +746,8 @@ const GestureTree: React.FC = () => {
 
     // Animation Loop with Physics
     let animationFrameId: number;
-    const GATHER_K = 0.06;
-    const SCATTER_K = 0.022;
-    const DAMPING = 0.88;
-    const BROWN_MOTION = 0.028;
-    const SWIRL = 0.012;
-    const ORBIT = 0.0006;
+    const SETTLED_SPEED_SQ = 1e-7;
+    const SETTLED_FRAMES = 30;
 
     const animate = () => {
       animationFrameId = requestAnimationFrame(animate);
@@ -751,9 +755,7 @@ const GestureTree: React.FC = () => {
 
       if (!rendererRef.current || !composerRef.current) return;
 
-      const positions = positionsRef.current!;
-      const velocities = velocitiesRef.current!;
-      const { targetTree, targetDust, seeds } = layoutRef.current!;
+      const physics = physicsRef.current!;
       const shader = particlesRef.current!.material as THREE.ShaderMaterial;
 
       shader.uniforms.time.value = timeRef.current;
@@ -761,62 +763,25 @@ const GestureTree: React.FC = () => {
       starfield.rotation.y += 0.0002;
 
       // Frame-rate independent smoothing of pinch strength (no per-frame GSAP tweens).
-      pinchStrengthRef.current +=
-        (pinchTargetRef.current - pinchStrengthRef.current) * 0.12;
-      const pinchStrength = pinchStrengthRef.current;
-      const free = 1 - pinchStrength;
-      const isPinching = pinchTargetRef.current > 0.5;
+      // Snapping to the target removes the endless exponential tail, which lets
+      // the kernel skip the terms that are multiplied by zero.
+      const pinchTarget = pinchTargetRef.current;
+      let pinchStrength = pinchStrengthRef.current + (pinchTarget - pinchStrengthRef.current) * 0.12;
+      if (Math.abs(pinchTarget - pinchStrength) < 0.002) pinchStrength = pinchTarget;
+      pinchStrengthRef.current = pinchStrength;
+      const isPinching = pinchTarget > 0.5;
 
-      // The tree and the dust cloud are blended by a spring-damper system, so
-      // the transition between them is a continuous morph rather than a switch.
-      for (let i = 0; i < PARTICLE_COUNT; i++) {
-        const i3 = i * 3;
-        const x = positions[i3];
-        const y = positions[i3 + 1];
-        const z = positions[i3 + 2];
-
-        // Per-particle stiffness staggers arrival, which looks far less rigid.
-        const stiffness = 0.7 + 0.6 * seeds[i];
-        const kTree = GATHER_K * pinchStrength * stiffness;
-        const kDust = SCATTER_K * free * stiffness;
-
-        const dtx = targetTree[i3] - x;
-        const dty = targetTree[i3 + 1] - y;
-        const dtz = targetTree[i3 + 2] - z;
-        const ddx = targetDust[i3] - x;
-        const ddy = targetDust[i3 + 1] - y;
-        const ddz = targetDust[i3 + 2] - z;
-
-        let vx = velocities[i3] + dtx * kTree + ddx * kDust;
-        let vy = velocities[i3 + 1] + dty * kTree + ddy * kDust;
-        let vz = velocities[i3 + 2] + dtz * kTree + ddz * kDust;
-
-        // A light vortex while gathering, so particles spiral into place.
-        vx += -dtz * SWIRL * pinchStrength;
-        vz += dtx * SWIRL * pinchStrength;
-
-        if (free > 0.01) {
-          vx += (Math.random() - 0.5) * BROWN_MOTION * free;
-          vy += (Math.random() - 0.5) * BROWN_MOTION * free;
-          vz += (Math.random() - 0.5) * BROWN_MOTION * free;
-          // Slow orbital drift turns the dust cloud into a rotating galaxy.
-          vx += -z * ORBIT * free;
-          vz += x * ORBIT * free;
-        }
-
-        vx *= DAMPING;
-        vy *= DAMPING;
-        vz *= DAMPING;
-
-        velocities[i3] = vx;
-        velocities[i3 + 1] = vy;
-        velocities[i3 + 2] = vz;
-
-        positions[i3] = x + vx;
-        positions[i3 + 1] = y + vy;
-        positions[i3 + 2] = z + vz;
+      // Once the tree has settled nothing visible changes, so both the physics
+      // pass and the buffer upload are skipped until the gesture changes.
+      const unchanged = Math.abs(pinchStrength - lastStepPinchRef.current) < 1e-6;
+      if (idleFramesRef.current > SETTLED_FRAMES && unchanged) {
+        // idle
+      } else {
+        const maxSpeedSq = physics.step(pinchStrength);
+        geometry.attributes.position.needsUpdate = true;
+        lastStepPinchRef.current = pinchStrength;
+        idleFramesRef.current = maxSpeedSq < SETTLED_SPEED_SQ ? idleFramesRef.current + 1 : 0;
       }
-      geometry.attributes.position.needsUpdate = true;
 
       // The light pool under the tree fades in as the tree forms.
       glowMaterial.opacity = 0.18 + 0.5 * pinchStrength;
@@ -851,9 +816,11 @@ const GestureTree: React.FC = () => {
         snowParticlesRef.current.geometry.attributes.position.needsUpdate = true;
       }
 
-      // Fireworks
-      const activeFireworks = fireworksRef.current.filter((fw) => fw.active);
-      activeFireworks.forEach((fw) => {
+      // Fireworks (in place, so no array is allocated per frame)
+      const fireworks = fireworksRef.current;
+      for (let f = 0; f < fireworks.length; f++) {
+        const fw = fireworks[f];
+        if (!fw.active) continue;
         fw.age += 0.016;
         if (fw.age > fw.lifetime) {
           fw.active = false;
@@ -862,7 +829,7 @@ const GestureTree: React.FC = () => {
             fw.particles.geometry.dispose();
             (fw.particles.material as THREE.Material).dispose();
           }
-          return;
+          continue;
         }
 
         if (fw.particles) {
@@ -897,7 +864,7 @@ const GestureTree: React.FC = () => {
           (fw.particles.material as THREE.PointsMaterial).opacity =
             ageFactor < 0.7 ? 1 : 1 - (ageFactor - 0.7) / 0.3;
         }
-      });
+      }
 
       // Rotation: absolute hand pose is the target while a fist is held,
       // relative to the palm position where the fist started.
