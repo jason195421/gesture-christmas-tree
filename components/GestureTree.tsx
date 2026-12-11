@@ -4,6 +4,7 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { Results } from '../types';
+import { CameraStatus, HandTrackingSession } from './handTracking';
 import {
   createParticlePhysics,
   ParticlePhysics,
@@ -48,7 +49,7 @@ const clamp = (v: number, min: number, max: number) =>
 const isCoarsePointer = () =>
   typeof window !== 'undefined' &&
   typeof window.matchMedia === 'function' &&
-  window.matchMedia('(pointer: coarse)').matches;
+  (window.matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 0);
 
 // Custom Shader Material for glowing particles
 const particleVertexShader = `
@@ -116,7 +117,7 @@ const particleFragmentShader = `
     twinkle = mix(twinkle, ornamentGlow, isOrnament);
 
     // Far side of the tree reads dimmer, which gives the cone real volume.
-    float depthFade = mix(0.42, 1.0, smoothstep(48.0, 22.0, vDepth));
+    float depthFade = mix(0.42, 1.0, 1.0 - smoothstep(22.0, 48.0, vDepth));
 
     vec3 sparkleColor = vColor * (0.75 + twinkle * 0.9) * depthFade;
     sparkleColor += vec3(1.0) * core * 0.35 * twinkle;
@@ -513,7 +514,11 @@ const GestureTree: React.FC = () => {
   const handCanvasRef = useRef<HTMLCanvasElement>(null);
 
   // UI States
-  const [cameraStatus, setCameraStatus] = useState<'LOADING' | 'ACTIVE' | 'ERROR'>('LOADING');
+  const [cameraStatus, setCameraStatus] = useState<CameraStatus>('READY');
+  const [showCameraPrompt, setShowCameraPrompt] = useState(true);
+  const [cameraMessage, setCameraMessage] = useState('');
+  const [sceneError, setSceneError] = useState<string | null>(null);
+  const [sceneReady, setSceneReady] = useState(false);
   const [interactionState, setInteractionState] = useState<'IDLE' | 'PINCHING'>('IDLE');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [currentTheme, setCurrentTheme] = useState(THEMES[0].name);
@@ -524,10 +529,10 @@ const GestureTree: React.FC = () => {
   const [confidence, setConfidence] = useState(0);
   const [snowEnabled, setSnowEnabled] = useState(false);
   const [showHandPreview, setShowHandPreview] = useState(
-    () => (typeof window === 'undefined' ? true : window.innerWidth >= 768)
+    () => (typeof window === 'undefined' ? true : !isCoarsePointer() && window.innerWidth >= 768)
   );
   const [showGuide, setShowGuide] = useState(
-    () => (typeof window === 'undefined' ? true : window.innerWidth >= 768)
+    () => (typeof window === 'undefined' ? true : !isCoarsePointer() && window.innerWidth >= 768)
   );
 
   // Logic Refs
@@ -552,6 +557,7 @@ const GestureTree: React.FC = () => {
   const showHandPreviewRef = useRef(true);
   const starFlashRef = useRef(0);
   const pendingTimeoutsRef = useRef<number[]>([]);
+  const trackingRef = useRef<HandTrackingSession | null>(null);
 
   useEffect(() => {
     showHandPreviewRef.current = showHandPreview;
@@ -580,8 +586,8 @@ const GestureTree: React.FC = () => {
   useEffect(() => {
     if (!containerRef.current) return;
 
-    // Physics first: without WebAssembly there is no scene to build at all,
-    // so fail loudly here instead of rendering a half-initialised stage.
+    const container = containerRef.current;
+    const stageSize = () => ({ width: Math.max(1, container.clientWidth), height: Math.max(1, container.clientHeight) });
     const layout = buildTreeLayout();
     layoutRef.current = layout;
 
@@ -596,8 +602,7 @@ const GestureTree: React.FC = () => {
       );
     } catch (error) {
       console.error(error);
-      setCameraStatus('ERROR');
-      setErrorMessage('当前浏览器不支持 WebAssembly，无法运行粒子圣诞树。');
+      setSceneError('粒子系统启动失败，请刷新页面后重试。');
       return;
     }
     physicsRef.current = physics;
@@ -624,7 +629,7 @@ const GestureTree: React.FC = () => {
 
     const camera = new THREE.PerspectiveCamera(
       60,
-      window.innerWidth / window.innerHeight,
+      stageSize().width / stageSize().height,
       0.1,
       1000
     );
@@ -635,7 +640,7 @@ const GestureTree: React.FC = () => {
     // horizontal field of view is narrow, so a fixed distance would crop the
     // branches; this keeps the silhouette fully visible at any aspect ratio.
     const fitCamera = () => {
-      const aspect = window.innerWidth / Math.max(1, window.innerHeight);
+      const aspect = stageSize().width / stageSize().height;
       const halfV = THREE.MathUtils.degToRad(camera.fov / 2);
       const halfH = Math.atan(Math.tan(halfV) * aspect);
       const verticalNeed = (TREE_HEIGHT / 2 + 7.5) / Math.tan(halfV);
@@ -644,27 +649,39 @@ const GestureTree: React.FC = () => {
     };
     fitCamera();
 
-    const renderer = new THREE.WebGLRenderer({
-      antialias: true,
-      powerPreference: 'high-performance',
-      alpha: false,
-    });
-    renderer.setSize(window.innerWidth, window.innerHeight);
-    let pixelRatio = Math.min(window.devicePixelRatio, 2);
+    let renderer: THREE.WebGLRenderer;
+    try {
+      renderer = new THREE.WebGLRenderer({
+        antialias: !isCoarsePointer(),
+        powerPreference: isCoarsePointer() ? 'default' : 'high-performance',
+        alpha: false,
+      });
+    } catch (error) {
+      console.error(error);
+      backgroundTexture.dispose();
+      physicsRef.current = null;
+      layoutRef.current = null;
+      setSceneError('当前设备无法启动 3D 画面，请使用支持 WebGL 2 的 Safari 或系统浏览器。');
+      return;
+    }
+    const maxBufferSize = renderer.getContext().getParameter(renderer.getContext().MAX_RENDERBUFFER_SIZE) as number;
+    let pixelRatio = Math.min(window.devicePixelRatio || 1, isCoarsePointer() ? 1.25 : 2, maxBufferSize / Math.max(stageSize().width, stageSize().height));
     renderer.setPixelRatio(pixelRatio);
+    renderer.setSize(stageSize().width, stageSize().height);
     renderer.setClearColor(0x000000);
     containerRef.current.appendChild(renderer.domElement);
     rendererRef.current = renderer;
 
-    const composer = new EffectComposer(renderer);
-    composer.addPass(new RenderPass(scene, camera));
-    const bloomPass = new UnrealBloomPass(
-      new THREE.Vector2(window.innerWidth, window.innerHeight),
-      2.2,
-      0.5,
-      0.7
-    );
-    composer.addPass(bloomPass);
+    // Mobile GPUs share memory with hand tracking; the particle shader already
+    // provides a soft glow without allocating bloom's floating-point buffers.
+    let composer: EffectComposer | null = null;
+    let bloomPass: UnrealBloomPass | null = null;
+    if (!isCoarsePointer() && renderer.extensions.has('EXT_color_buffer_float')) {
+      composer = new EffectComposer(renderer);
+      composer.addPass(new RenderPass(scene, camera));
+      bloomPass = new UnrealBloomPass(new THREE.Vector2(stageSize().width, stageSize().height), 2.2, 0.5, 0.7);
+      composer.addPass(bloomPass);
+    }
     composerRef.current = composer;
 
     // Particle System Setup
@@ -839,7 +856,7 @@ const GestureTree: React.FC = () => {
       animationFrameId = requestAnimationFrame(animate);
       timeRef.current += 0.016;
 
-      if (!rendererRef.current || !composerRef.current) return;
+      if (!rendererRef.current || document.hidden || renderer.getContext().isContextLost()) return;
 
       const frameNow = performance.now();
       const frameDelta = frameNow - lastFrameAt;
@@ -852,9 +869,9 @@ const GestureTree: React.FC = () => {
       if (slowFrames > 90 && pixelRatio > 1) {
         pixelRatio = Math.max(1, pixelRatio - 0.5);
         renderer.setPixelRatio(pixelRatio);
-        renderer.setSize(window.innerWidth, window.innerHeight);
-        composer.setPixelRatio(pixelRatio);
-        composer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setSize(stageSize().width, stageSize().height);
+        composer?.setPixelRatio(pixelRatio);
+        composer?.setSize(stageSize().width, stageSize().height);
         slowFrames = 0;
       }
 
@@ -995,23 +1012,39 @@ const GestureTree: React.FC = () => {
         treeGroupRef.current.rotation.y = rotationCurrentRef.current.y;
       }
 
-      composer.render();
+      if (composer) composer.render();
+      else renderer.render(scene, camera);
     };
 
     animate();
+    setSceneReady(true);
 
     const handleResize = () => {
-      if (!cameraRef.current || !rendererRef.current || !composerRef.current) return;
-      cameraRef.current.aspect = window.innerWidth / window.innerHeight;
+      if (!cameraRef.current || !rendererRef.current) return;
+      cameraRef.current.aspect = stageSize().width / stageSize().height;
       cameraRef.current.updateProjectionMatrix();
       fitCamera();
-      rendererRef.current.setSize(window.innerWidth, window.innerHeight);
-      composerRef.current.setSize(window.innerWidth, window.innerHeight);
+      rendererRef.current.setSize(stageSize().width, stageSize().height);
+      composer?.setSize(stageSize().width, stageSize().height);
     };
+    const handleContextLost = (event: Event) => {
+      event.preventDefault();
+      setSceneError('画面暂时中断，正在尝试恢复。也可刷新页面重试。');
+    };
+    const handleContextRestored = () => { setSceneError(null); handleResize(); };
+    renderer.domElement.addEventListener('webglcontextlost', handleContextLost);
+    renderer.domElement.addEventListener('webglcontextrestored', handleContextRestored);
     window.addEventListener('resize', handleResize);
+    window.visualViewport?.addEventListener('resize', handleResize);
+    const resizeObserver = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(handleResize) : null;
+    resizeObserver?.observe(container);
 
     return () => {
       window.removeEventListener('resize', handleResize);
+      window.visualViewport?.removeEventListener('resize', handleResize);
+      resizeObserver?.disconnect();
+      renderer.domElement.removeEventListener('webglcontextlost', handleContextLost);
+      renderer.domElement.removeEventListener('webglcontextrestored', handleContextRestored);
       cancelAnimationFrame(animationFrameId);
       if (rendererRef.current) {
         const domEl = rendererRef.current.domElement;
@@ -1023,6 +1056,7 @@ const GestureTree: React.FC = () => {
         composerRef.current.dispose();
         composerRef.current = null;
       }
+      bloomPass?.dispose();
       fireworksRef.current.forEach((fw) => {
         if (fw.particles) {
           scene.remove(fw.particles);
@@ -1045,6 +1079,14 @@ const GestureTree: React.FC = () => {
       snowGeometry.dispose();
       snowMaterial.dispose();
       layoutRef.current = null;
+      physicsRef.current = null;
+      sceneRef.current = null;
+      cameraRef.current = null;
+      particlesRef.current = null;
+      treeGroupRef.current = null;
+      starRef.current = null;
+      trunkRef.current = null;
+      snowParticlesRef.current = null;
     };
   }, []);
 
@@ -1116,6 +1158,7 @@ const GestureTree: React.FC = () => {
 
       layers.forEach((layer) => {
         const timeout = window.setTimeout(() => {
+          pendingTimeoutsRef.current = pendingTimeoutsRef.current.filter(id => id !== timeout);
           const count = layer.count;
           const fwGeometry = new THREE.BufferGeometry();
           const fwPositions = new Float32Array(count * 3);
@@ -1177,217 +1220,158 @@ const GestureTree: React.FC = () => {
     setDetectedGesture(gesture);
   };
 
-  // 2. Initialize MediaPipe
+  // Camera is requested only from the start/resume button.
   useEffect(() => {
-    let handsInstance: any = null;
-    let cameraInstance: any = null;
-    let isMounted = true;
+    if (!videoRef.current) return;
+    const session = new HandTrackingSession(videoRef.current, {
+      lowPower: isCoarsePointer(),
+      onState: (status, message = '') => {
+        setCameraStatus(status);
+        setCameraMessage(message);
+        setErrorMessage(status === 'ERROR' ? message : null);
+        if (status === 'ACTIVE') setShowCameraPrompt(false);
+        if (status === 'ERROR' || status === 'PAUSED') setShowCameraPrompt(true);
+        if (status !== 'ACTIVE') {
+          pinchTargetRef.current = 0;
+          fistAnchorRef.current = null;
+          isPinchingRef.current = false;
+          gestureRef.current = 'NONE';
+          detectorRef.current!.reset();
+          lostFramesRef.current = 0;
+          lastResultRef.current = null;
+          setDetectedGesture('NONE');
+          setInteractionState('IDLE');
+          setConfidence(0);
+          setFingerScores({ thumb: 0, index: 0, middle: 0, ring: 0, pinky: 0 });
+          hudScoresRef.current = [0, 0, 0, 0, 0];
+          hudConfidenceRef.current = 0;
+          drawHandPreview(handCanvasRef.current, null);
+        }
+      },
+      onResults: (results: Results) => {
+        const landmarks = results.multiHandLandmarks?.[0] ?? null;
+        const result = detectorRef.current!.update(landmarks, videoRef.current!.videoWidth / Math.max(1, videoRef.current!.videoHeight));
 
-    const getCamera = () => {
-      const win = window as any;
-      return (
-        win.Camera ||
-        win.CameraUtils?.Camera ||
-        (win.camera_utils && win.camera_utils.Camera) ||
-        null
-      );
-    };
-
-    const initCamera = async () => {
-      try {
-        let attempts = 0;
-        while ((!window.Hands || !getCamera()) && attempts < 100) {
-          await new Promise((r) => setTimeout(r, 50));
-          attempts++;
+        if (showHandPreviewRef.current) {
+          drawHandPreview(handCanvasRef.current, landmarks);
         }
 
-        if (!isMounted) return;
+        if (result) {
+          lostFramesRef.current = 0;
+          lastResultRef.current = result;
 
-        const CameraClass = getCamera();
-        if (!window.Hands || !CameraClass) {
-          setErrorMessage('MediaPipe 加载失败，请检查网络后刷新页面。');
-          setCameraStatus('ERROR');
-          return;
-        }
-
-        handsInstance = new window.Hands({
-          locateFile: (file: string) =>
-            `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`,
-        });
-
-        handsInstance.setOptions({
-          maxNumHands: 1,
-          // The full model is fine on desktop; on touch devices the lite model
-          // roughly halves inference time, which keeps the frame rate usable.
-          modelComplexity: isCoarsePointer() ? 0 : 1,
-          minDetectionConfidence: 0.6,
-          minTrackingConfidence: 0.6,
-        });
-
-        handsInstance.onResults((results: Results) => {
-          if (!isMounted) return;
-
-          const landmarks = results.multiHandLandmarks?.[0] ?? null;
-          const result = detectorRef.current!.update(landmarks);
-
-          if (showHandPreviewRef.current) {
-            drawHandPreview(handCanvasRef.current, landmarks);
+          // Relative rotation from the palm position where the fist started.
+          if (gestureRef.current === 'FIST' && fistAnchorRef.current) {
+            const dx = result.palm.x - fistAnchorRef.current.x;
+            const dy = result.palm.y - fistAnchorRef.current.y;
+            rotationTargetRef.current = {
+              x: clamp(-dy * 2.6, -1.1, 1.1),
+              y: clamp(-dx * 4.5, -3.2, 3.2),
+            };
           }
 
-          if (result) {
-            lostFramesRef.current = 0;
-            lastResultRef.current = result;
+          if (result.gesture !== gestureRef.current) {
+            handleGestureEnter(result.gesture, result);
+          }
 
-            // Relative rotation from the palm position where the fist started.
-            if (gestureRef.current === 'FIST' && fistAnchorRef.current) {
-              const dx = result.palm.x - fistAnchorRef.current.x;
-              const dy = result.palm.y - fistAnchorRef.current.y;
-              rotationTargetRef.current = {
-                x: clamp(-dy * 2.6, -1.1, 1.1),
-                y: clamp(-dx * 4.5, -3.2, 3.2),
-              };
+          // HUD state: only write to React when the displayed values actually
+          // change. A steady hand used to trigger a full re-render 20 times a
+          // second for identical numbers.
+          uiFrameRef.current++;
+          if (uiFrameRef.current % 3 === 0) {
+            const nextConfidence = Math.round(result.confidence * 100);
+            const s = result.scores;
+            const nextScores = [
+              Math.round(s.thumb * 20),
+              Math.round(s.index * 20),
+              Math.round(s.middle * 20),
+              Math.round(s.ring * 20),
+              Math.round(s.pinky * 20),
+            ];
+            const prevScores = hudScoresRef.current;
+            const scoresChanged =
+              prevScores[0] !== nextScores[0] ||
+              prevScores[1] !== nextScores[1] ||
+              prevScores[2] !== nextScores[2] ||
+              prevScores[3] !== nextScores[3] ||
+              prevScores[4] !== nextScores[4];
+
+            if (scoresChanged) {
+              hudScoresRef.current = nextScores;
+              setFingerScores({
+                thumb: nextScores[0] / 20,
+                index: nextScores[1] / 20,
+                middle: nextScores[2] / 20,
+                ring: nextScores[3] / 20,
+                pinky: nextScores[4] / 20,
+              });
             }
-
-            if (result.gesture !== gestureRef.current) {
-              handleGestureEnter(result.gesture, result);
-            }
-
-            // HUD state: only write to React when the displayed values actually
-            // change. A steady hand used to trigger a full re-render 20 times a
-            // second for identical numbers.
-            uiFrameRef.current++;
-            if (uiFrameRef.current % 3 === 0) {
-              const nextConfidence = Math.round(result.confidence * 100);
-              const s = result.scores;
-              const nextScores = [
-                Math.round(s.thumb * 20),
-                Math.round(s.index * 20),
-                Math.round(s.middle * 20),
-                Math.round(s.ring * 20),
-                Math.round(s.pinky * 20),
-              ];
-              const prevScores = hudScoresRef.current;
-              const scoresChanged =
-                prevScores[0] !== nextScores[0] ||
-                prevScores[1] !== nextScores[1] ||
-                prevScores[2] !== nextScores[2] ||
-                prevScores[3] !== nextScores[3] ||
-                prevScores[4] !== nextScores[4];
-
-              if (scoresChanged) {
-                hudScoresRef.current = nextScores;
-                setFingerScores({
-                  thumb: nextScores[0] / 20,
-                  index: nextScores[1] / 20,
-                  middle: nextScores[2] / 20,
-                  ring: nextScores[3] / 20,
-                  pinky: nextScores[4] / 20,
-                });
-              }
-              if (nextConfidence !== hudConfidenceRef.current) {
-                hudConfidenceRef.current = nextConfidence;
-                setConfidence(nextConfidence / 100);
-              }
-            }
-          } else {
-            lostFramesRef.current++;
-            if (lostFramesRef.current > 8) {
-              detectorRef.current!.reset();
-              if (gestureRef.current !== 'NONE') {
-                handleGestureEnter('NONE', lastResultRef.current ?? {
-                  gesture: 'NONE',
-                  confidence: 0,
-                  scores: { thumb: 0, index: 0, middle: 0, ring: 0, pinky: 0 },
-                  palm: { x: 0.5, y: 0.5 },
-                  palmSize: 0,
-                });
-              }
-              pinchTargetRef.current = 0;
-              fistAnchorRef.current = null;
-              isPinchingRef.current = false;
-              setInteractionState('IDLE');
-              hudScoresRef.current = [0, 0, 0, 0, 0];
-              hudConfidenceRef.current = 0;
-              setFingerScores({ thumb: 0, index: 0, middle: 0, ring: 0, pinky: 0 });
-              setConfidence(0);
+            if (nextConfidence !== hudConfidenceRef.current) {
+              hudConfidenceRef.current = nextConfidence;
+              setConfidence(nextConfidence / 100);
             }
           }
-        });
-
-        if (videoRef.current) {
-          // Hand inference runs on the main thread. When a frame of inference is
-          // slow, feeding every camera frame starves the render loop, so the
-          // interval is widened to 1.5x the measured cost. Fast machines keep
-          // the full camera rate.
-          let lastInferenceAt = 0;
-          let inferenceCost = 0;
-
-          cameraInstance = new CameraClass(videoRef.current, {
-            onFrame: async () => {
-              if (!handsInstance || !videoRef.current) return;
-
-              const now = performance.now();
-              if (now - lastInferenceAt < Math.max(16, inferenceCost * 1.5)) return;
-              lastInferenceAt = now;
-
-              await handsInstance.send({ image: videoRef.current });
-              inferenceCost = inferenceCost * 0.8 + (performance.now() - now) * 0.2;
-            },
-            width: 640,
-            height: 480,
-            // Phones default to the rear camera; gestures need the front one.
-            facingMode: 'user',
-          });
-          await cameraInstance.start();
-          if (isMounted) setCameraStatus('ACTIVE');
+        } else {
+          lostFramesRef.current++;
+          if (lostFramesRef.current === 9) {
+            detectorRef.current!.reset();
+            if (gestureRef.current !== 'NONE') {
+              handleGestureEnter('NONE', lastResultRef.current ?? {
+                gesture: 'NONE',
+                confidence: 0,
+                scores: { thumb: 0, index: 0, middle: 0, ring: 0, pinky: 0 },
+                palm: { x: 0.5, y: 0.5 },
+                palmSize: 0,
+              });
+            }
+            pinchTargetRef.current = 0;
+            fistAnchorRef.current = null;
+            isPinchingRef.current = false;
+            setInteractionState('IDLE');
+            hudScoresRef.current = [0, 0, 0, 0, 0];
+            hudConfidenceRef.current = 0;
+            setFingerScores({ thumb: 0, index: 0, middle: 0, ring: 0, pinky: 0 });
+            setConfidence(0);
+          }
         }
-      } catch (e) {
-        console.error(e);
-        if (isMounted) {
-          setCameraStatus('ERROR');
-          setErrorMessage('无法访问摄像头，请允许浏览器摄像头权限后重试。');
-        }
-      }
-    };
-
-    initCamera();
-
+      },
+    });
+    trackingRef.current = session;
     return () => {
-      isMounted = false;
-      if (handsInstance) handsInstance.close();
-      if (cameraInstance) cameraInstance.stop();
-      pendingTimeoutsRef.current.forEach((id) => window.clearTimeout(id));
+      session.dispose();
+      trackingRef.current = null;
+      pendingTimeoutsRef.current.forEach(id => window.clearTimeout(id));
       pendingTimeoutsRef.current = [];
     };
   }, []);
+
+  const startCamera = () => {
+    setErrorMessage(null);
+    setShowCameraPrompt(true);
+    void trackingRef.current?.resume();
+  };
 
   const statusDotClass =
     cameraStatus === 'ACTIVE'
       ? 'bg-green-400'
       : cameraStatus === 'LOADING'
       ? 'bg-blue-400'
-      : 'bg-red-400';
+      : cameraStatus === 'ERROR' ? 'bg-red-400' : 'bg-gray-400';
 
   return (
     <div className="relative w-full h-full bg-black">
       <div ref={containerRef} className="absolute inset-0 z-0 overflow-hidden" />
-      <video ref={videoRef} className="hidden" playsInline muted />
+      <video ref={videoRef} className="camera-feed" playsInline muted autoPlay aria-hidden="true" tabIndex={-1} />
       {/* Soft vignette to focus the eye on the tree */}
       <div className="pointer-events-none absolute inset-0 z-[5] bg-[radial-gradient(circle_at_center,transparent_55%,rgba(0,0,0,0.6)_100%)]" />
 
       <div
-        className="absolute top-0 left-0 w-full h-full z-10 pointer-events-none"
-        style={{
-          paddingTop: 'max(1rem, env(safe-area-inset-top))',
-          paddingRight: 'max(1rem, env(safe-area-inset-right))',
-          paddingBottom: 'max(1rem, env(safe-area-inset-bottom))',
-          paddingLeft: 'max(1rem, env(safe-area-inset-left))',
-        }}
+        className="safe-overlay absolute top-0 left-0 w-full h-full z-10 pointer-events-none"
       >
         {/* Top row: brand + guide on the left, system status on the right */}
         <div className="flex items-start justify-between gap-4">
-          <div className="flex flex-col gap-3 w-full max-w-[22rem]">
-            <div className={`${PANEL_CLASS} px-4 py-3`}>
+          <div className="flex min-w-0 flex-col gap-3 w-full max-w-[22rem]">
+            <div className={`brand-panel ${PANEL_CLASS} px-3 py-3 sm:px-4`}>
               <div className="text-[10px] uppercase tracking-[0.3em] text-yellow-400/70">
                 Interactive · WebGL
               </div>
@@ -1397,7 +1381,7 @@ const GestureTree: React.FC = () => {
             </div>
 
             {showGuide && (
-              <div className={`${PANEL_CLASS} p-3`}>
+              <div className={`gesture-guide pointer-events-auto ${PANEL_CLASS} p-3`}>
                 <div className={`${SECTION_LABEL_CLASS} px-1 pb-2`}>手势说明</div>
                 <ul className="space-y-1">
                   {GESTURE_GUIDE.map((item) => (
@@ -1430,7 +1414,7 @@ const GestureTree: React.FC = () => {
             </button>
           </div>
 
-          <div className={`${PANEL_CLASS} w-36 sm:w-48 px-3 py-3 sm:px-4 shrink-0`}>
+          <div className={`${PANEL_CLASS} w-32 sm:w-48 px-3 py-3 sm:px-4 shrink-0`}>
             <div className={SECTION_LABEL_CLASS}>系统状态</div>
             <div className="mt-2 space-y-2 text-xs">
               <div className="flex items-center justify-between gap-3">
@@ -1448,7 +1432,8 @@ const GestureTree: React.FC = () => {
                     ? '初始化中'
                     : cameraStatus === 'ACTIVE'
                     ? '已就绪'
-                    : '不可用'}
+                    : cameraStatus === 'PAUSED' ? '已暂停'
+                    : cameraStatus === 'READY' ? '未开启' : '不可用'}
                 </span>
               </div>
               <div className="h-px bg-white/10" />
@@ -1472,8 +1457,8 @@ const GestureTree: React.FC = () => {
         </div>
 
         {/* Bottom-left: live gesture recognition HUD */}
-        <div className="absolute bottom-4 left-4 sm:bottom-6 sm:left-6 flex flex-col gap-2">
-          <div className={`${PANEL_CLASS} w-48 sm:w-56 p-3`}>
+        <div className="bottom-hud absolute flex flex-col gap-2">
+          <div className={`${PANEL_CLASS} w-36 sm:w-56 p-3`}>
             <div className="flex items-center justify-between">
               <span className={SECTION_LABEL_CLASS}>识别结果</span>
               <span className="text-[10px] font-mono text-gray-400">
@@ -1490,14 +1475,14 @@ const GestureTree: React.FC = () => {
               </span>
             </div>
 
-            <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+            <div className="recognition-details mt-3 h-1.5 w-full overflow-hidden rounded-full bg-white/10">
               <div
                 className="h-full bg-gradient-to-r from-green-400 to-cyan-300 transition-all duration-150"
                 style={{ width: `${Math.round(confidence * 100)}%` }}
               />
             </div>
 
-            <div className="mt-3 space-y-1.5">
+            <div className="recognition-details mt-3 space-y-1.5">
               {SCORE_ROWS.map(({ key, label }) => (
                 <div key={key} className="flex items-center gap-2">
                   <span className="w-8 text-[10px] text-gray-400">{label}</span>
@@ -1517,7 +1502,7 @@ const GestureTree: React.FC = () => {
               ))}
             </div>
 
-            <div className="mt-2 flex items-center gap-3 text-[10px] text-gray-500">
+            <div className="recognition-details mt-2 flex items-center gap-3 text-[10px] text-gray-500">
               <span className="flex items-center gap-1">
                 <i className="h-1.5 w-1.5 rounded-full bg-green-400" />
                 伸直
@@ -1541,7 +1526,7 @@ const GestureTree: React.FC = () => {
           </div>
 
           {showHandPreview && (
-            <div className={`${PANEL_CLASS} w-48 sm:w-56 p-2`}>
+            <div className={`hand-preview ${PANEL_CLASS} w-36 sm:w-56 p-2`}>
               <canvas
                 ref={handCanvasRef}
                 width={208}
@@ -1555,44 +1540,45 @@ const GestureTree: React.FC = () => {
         {/* Center headline shown while a fist is held */}
         <div
           className={`
-            absolute top-14 left-1/2 -translate-x-1/2 text-center
+            christmas-headline absolute left-1/2 -translate-x-1/2 text-center
             transition-all duration-500 ease-out pointer-events-none
             ${interactionState === 'PINCHING' ? 'scale-100 opacity-100' : 'scale-75 opacity-0'}
           `}
         >
-          <div className="whitespace-nowrap text-3xl sm:text-6xl font-black tracking-tight text-transparent bg-clip-text bg-gradient-to-b from-yellow-50 via-yellow-200 to-yellow-500 drop-shadow-[0_0_30px_rgba(255,215,0,0.6)]">
+          <div className="whitespace-nowrap text-xl sm:text-4xl lg:text-5xl font-black tracking-tight text-transparent bg-clip-text bg-gradient-to-b from-yellow-50 via-yellow-200 to-yellow-500 drop-shadow-[0_0_30px_rgba(255,215,0,0.6)]">
             MERRY CHRISTMAS
           </div>
-          <div className="mt-2 text-[11px] uppercase tracking-[0.4em] text-yellow-200/70">
+          <div className="mt-2 text-[10px] sm:text-[11px] uppercase tracking-[0.2em] sm:tracking-[0.4em] text-yellow-200/70">
             手势控制 · 3D 粒子圣诞树
           </div>
         </div>
 
-        {/* Camera bootstrap state */}
-        {cameraStatus === 'LOADING' && !errorMessage && (
-          <div className="absolute inset-0 flex items-center justify-center">
-            <div className={`${PANEL_CLASS} flex flex-col items-center gap-3 px-6 py-5`}>
-              <div className="h-8 w-8 animate-spin rounded-full border-2 border-yellow-400/30 border-t-yellow-400" />
+        {/* A click starts camera capture, including on iOS with autoplay blocked. */}
+        {showCameraPrompt && !sceneError && !errorMessage && (
+          <div className="absolute inset-0 z-20 flex items-center justify-center p-4">
+            <div role="status" className={`pointer-events-auto ${PANEL_CLASS} flex w-full max-w-sm flex-col items-center gap-3 px-6 py-5 text-center`}>
+              {cameraStatus === 'LOADING' && <div className="h-8 w-8 animate-spin rounded-full border-2 border-yellow-400/30 border-t-yellow-400" />}
               <div className="text-sm font-semibold text-gray-100">
-                正在初始化视觉模型…
+                {cameraStatus === 'LOADING' ? cameraMessage : cameraStatus === 'PAUSED' ? '继续手势识别' : '用手势点亮圣诞树'}
               </div>
               <div className="text-xs text-gray-400">
-                请在浏览器弹窗中允许摄像头权限
+                {cameraStatus === 'PAUSED' ? cameraMessage : '开启前置相机并允许权限，即可用手势控制。'}
               </div>
+              {cameraStatus !== 'LOADING' && <button disabled={!sceneReady} onClick={startCamera} className="w-full rounded-lg bg-yellow-400/20 px-4 text-sm font-semibold text-yellow-200">{cameraStatus === 'PAUSED' ? '继续识别' : '开启手势识别'}</button>}
             </div>
           </div>
         )}
 
-        {errorMessage && (
-          <div className="absolute inset-0 flex items-center justify-center p-4">
+        {(sceneError || errorMessage) && (
+          <div className="absolute inset-0 z-30 flex items-center justify-center p-4">
             <div className="pointer-events-auto w-full max-w-sm rounded-2xl border border-red-500/40 bg-red-950/85 p-6 text-center text-white shadow-2xl backdrop-blur-md">
               <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-red-500/15 text-2xl">
                 ⚠️
               </div>
-              <h3 className="mt-3 text-lg font-bold">无法启动手势识别</h3>
-              <p className="mt-1 text-sm text-red-200">{errorMessage}</p>
+              <h3 className="mt-3 text-lg font-bold">{sceneError ? '画面暂时不可用' : '无法启动手势识别'}</h3>
+              <p role="alert" className="mt-1 text-sm text-red-200">{sceneError || errorMessage}</p>
               <button
-                onClick={() => window.location.reload()}
+                onClick={() => sceneError ? window.location.reload() : startCamera()}
                 className="mt-5 w-full rounded-lg border border-white/15 bg-white/10 px-4 py-2 text-sm font-bold transition-colors hover:bg-white/20"
               >
                 重新尝试

@@ -25,7 +25,7 @@
 
 ## 📋 使用说明
 
-> 首次打开请在浏览器弹窗中**允许摄像头权限**，然后把手举到摄像头前。
+> 首次打开点击**开启手势识别**，在浏览器弹窗中**允许摄像头权限**，然后把手举到摄像头前。圣诞树始终通过手势控制。
 
 | 手势 | 操作 | 效果 |
 | :---: | :--- | :--- |
@@ -48,10 +48,18 @@
 
 - 使用**前置摄像头**（`facingMode: "user"`），手举到屏幕上方即可识别
 - 竖屏下相机自动后退，保证整棵圣诞树完整可见；横屏同样适配
-- 禁用页面滚动、缩放与文本选中，适配刘海屏安全区（`viewport-fit=cover` + `100dvh`）
-- 触屏设备自动切换到轻量手部模型，优先保证帧率
+- 适配刘海屏安全区与浏览器地址栏变化；不支持 `100dvh` 时使用百分比高度回退
+- 触屏设备自动切换到轻量手部模型、限制渲染分辨率并关闭额外光晕后处理，减少 GPU 与内存占用
+- 相机视频使用静音、内联播放，避免 iOS 全屏接管；低电量模式或切回前台后若播放被暂停，可点击**继续识别**恢复
+- 根据相机实际画面比例识别手势，兼容浏览器协商出的竖屏与宽屏视频
+- 相机权限被拒绝、设备被占用或模型加载失败时会给出具体提示，可直接重试，无需刷新整页
+- 手势模型与页面样式随站点部署，不依赖外部 CDN；首次开启相机会按需加载模型文件
 - ⚠️ 摄像头权限要求 **HTTPS**；GitHub Pages 已满足，本地调试请用 `localhost`
 - 建议添加到主屏幕，获得接近原生应用的全屏体验
+
+兼容目标为 **iOS / iPadOS 15+ Safari** 与支持 WebGL 2 的现代 Chrome、Edge、Firefox、Safari。微信等 App 内置浏览器能否开启相机取决于宿主应用；无法授权时请使用 Safari 或系统浏览器打开。相机需要 HTTPS 或本机 `localhost`，手机通过局域网 HTTP 地址访问开发服务器无法开启相机。
+
+兼容性检查包含 Chrome、WebKit、手机横竖屏布局，以及模型加载和推理；桌面 WebKit 测试不能替代 iPhone 真机验证。相关平台要求参见 [WebKit 视频播放策略](https://webkit.org/blog/6784/)、[相机安全上下文要求](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/getUserMedia) 与 [Three.js WebGL 2 要求](https://threejs.org/docs/pages/WebGLRenderer)。
 
 ---
 
@@ -76,7 +84,7 @@
 - 修正 4:3 画面 x/y 归一化比例差异
 - 指数平滑 + 迟滞确认（切换需连续 5 帧，保持仅需 2 帧），消除手势抖动
 - 实时 HUD：识别结果、置信度、五指伸展度，以及可开关的手部骨架预览
-- 手部丢失超过约 130ms 后自动复位，树平滑散开
+- 连续 9 次检测未发现手部后自动复位，树平滑散开；检测间隔会根据设备性能调整
 
 </details>
 
@@ -94,7 +102,7 @@
 <summary><b>⚡ 高性能</b></summary>
 
 - 5000+ 粒子流畅运行
-- 60fps 稳定帧率
+- 根据设备性能自动降低渲染分辨率与检测频率
 - 优化的物理模拟
 
 </details>
@@ -112,7 +120,13 @@ npm run dev
 
 # 构建生产版本
 npm run build
+
+# 类型检查与兼容性回归测试
+npm run typecheck
+npm test
 ```
+
+启动与构建前会自动从已安装的 `@mediapipe/hands` 复制运行资源到 `public/mediapipe/hands/`，构建产物包含这些文件。部署时请上传完整 `dist` 目录。
 
 ---
 
@@ -180,14 +194,18 @@ gesture-christmas-tree/
 │   ├── GestureTree.tsx            # 主组件（Three.js + MediaPipe + 界面 HUD）
 │   ├── gestureClassifier.ts       # 手势识别：尺度无关判定 + 平滑 + 迟滞状态机
 │   ├── particlePhysics.ts         # 粒子物理：加载并调用 WASM 内核
-│   └── particlePhysics.wasm.ts    # 由 scripts/build-wasm.mjs 生成的内嵌 WASM
+│   ├── particlePhysics.wasm.ts    # 由 scripts/build-wasm.mjs 生成的内嵌 WASM
+│   └── handTracking.ts           # 原生相机、iOS 播放恢复与串行手势检测
 ├── wasm/
 │   └── particle-physics.ts        # 物理内核源码（AssemblyScript → WebAssembly）
 ├── scripts/
-│   └── build-wasm.mjs             # 编译内核并生成内嵌模块
+│   ├── build-wasm.mjs             # 编译内核并生成内嵌模块
+│   └── copy-mediapipe-assets.mjs  # 复制固定版本的本地手势模型资源
+├── tests/compatibility.test.ts   # 相机生命周期、比例适配与物理降级测试
 ├── App.tsx                        # React 应用入口
 ├── index.tsx                      # 应用初始化
-├── index.html                     # 页面入口与 CDN 依赖
+├── index.html                     # 页面入口
+├── index.css                      # 本地编译样式与移动端兼容规则
 ├── types.ts                       # TypeScript 类型定义
 ├── vite.config.ts                 # Vite 配置（注意 base 需与仓库名一致）
 └── package.json                   # 项目依赖
@@ -198,8 +216,8 @@ gesture-christmas-tree/
 ## ⚡ 性能说明
 
 - **粒子物理跑在 WebAssembly 里**：`wasm/particle-physics.ts` 用 AssemblyScript 编写，编译产物内嵌为
-  `components/particlePhysics.wasm.ts`（约 0.8 KB），无需额外打包插件。WebAssembly 是运行前提，
-  不支持时页面会直接给出错误提示（没有降级实现）。
+  `components/particlePhysics.wasm.ts`（约 0.8 KB），无需额外打包插件。该内核加载失败时自动使用 JavaScript 物理实现，
+  继续渲染场景；手势识别模型本身仍需要 WebAssembly。
 - **零拷贝**：位置 / 速度缓冲区直接分配在 WASM 线性内存中，Three.js 的 `BufferAttribute` 直接读取该内存，每帧无复制、无 GC。
 - **稳定后跳帧**：内核返回最大粒子速度，圣诞树完全静止后跳过物理步进与缓冲区上传。
 - **修改内核后重新生成**：

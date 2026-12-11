@@ -21,23 +21,20 @@ export interface GestureResult {
 const clamp = (v: number, min = 0, max = 1) => Math.max(min, Math.min(max, v));
 
 /**
- * MediaPipe normalises x by width and y by height. The camera stream is 4:3,
- * so x must be scaled back before measuring distances, otherwise every
- * horizontal measurement is ~25% too short and fingers look curled.
+ * MediaPipe normalises each axis independently. Use the actual video aspect
+ * ratio because mobile browsers may negotiate portrait or widescreen streams.
  */
-const ASPECT = 4 / 3;
-
-const distance = (a: Landmark, b: Landmark) =>
-  Math.hypot((a.x - b.x) * ASPECT, a.y - b.y);
+const distance = (a: Landmark, b: Landmark, aspect: number) =>
+  Math.hypot((a.x - b.x) * aspect, a.y - b.y);
 
 /**
  * Cosine of the angle at joint b. Returns ~1 for a straight chain,
  * ~0 for a 90 degree bend and negative when folded back.
  */
-const jointCos = (a: Landmark, b: Landmark, c: Landmark) => {
-  const v1x = (b.x - a.x) * ASPECT;
+const jointCos = (a: Landmark, b: Landmark, c: Landmark, aspect: number) => {
+  const v1x = (b.x - a.x) * aspect;
   const v1y = b.y - a.y;
-  const v2x = (c.x - b.x) * ASPECT;
+  const v2x = (c.x - b.x) * aspect;
   const v2y = c.y - b.y;
   const denom = Math.hypot(v1x, v1y) * Math.hypot(v2x, v2y);
   return denom < 1e-6 ? 0 : (v1x * v2x + v1y * v2y) / denom;
@@ -59,9 +56,9 @@ const FINGER_JOINTS = [
  *   2. straightness of both finger joints (separates a bent finger from a
  *      sideways-pointing but straight finger)
  */
-const computeRawScores = (lm: Landmark[]) => {
+const computeRawScores = (lm: Landmark[], aspect: number) => {
   const wrist = lm[0];
-  const palmSize = Math.max(distance(wrist, lm[9]), 1e-4);
+  const palmSize = Math.max(distance(wrist, lm[9], aspect), 1e-4);
 
   const scores: number[] = [];
 
@@ -73,9 +70,9 @@ const computeRawScores = (lm: Landmark[]) => {
 
     // An extended finger reaches ~1.0-1.2 palm lengths from its MCP;
     // a curled one only ~0.3-0.5. The old 0.95..1.70 window was far too wide.
-    const reach = clamp((distance(tip, mcp) / palmSize - 0.55) / 0.45);
+    const reach = clamp((distance(tip, mcp, aspect) / palmSize - 0.55) / 0.45);
     const straight = clamp(
-      (jointCos(mcp, pip, dip) + jointCos(pip, dip, tip)) / 2
+      (jointCos(mcp, pip, dip, aspect) + jointCos(pip, dip, tip, aspect)) / 2
     );
 
     scores.push(clamp(reach * 0.7 + straight * 0.3));
@@ -84,10 +81,10 @@ const computeRawScores = (lm: Landmark[]) => {
   // The thumb lives on a different axis. Measure how far it spreads away
   // from the pinky MCP, relative to the size of the palm.
   const pinkyMcp = lm[17];
-  const thumbTipSpread = distance(lm[4], pinkyMcp) / palmSize;
+  const thumbTipSpread = distance(lm[4], pinkyMcp, aspect) / palmSize;
   const spreadScore = clamp((thumbTipSpread - 1.15) / 0.85);
   const tipBeyondIp =
-    (distance(lm[4], pinkyMcp) - distance(lm[3], pinkyMcp)) / palmSize;
+    (distance(lm[4], pinkyMcp, aspect) - distance(lm[3], pinkyMcp, aspect)) / palmSize;
   const relativeScore = clamp(tipBeyondIp * 1.8 + 0.4);
   const thumb = clamp(spreadScore * 0.65 + relativeScore * 0.35);
 
@@ -201,10 +198,10 @@ export class HandGestureDetector {
     this.current = 'NONE';
   }
 
-  update(landmarks?: Landmark[] | null): GestureResult | null {
+  update(landmarks?: Landmark[] | null, aspect = 4 / 3): GestureResult | null {
     if (!landmarks || landmarks.length < 21) return null;
 
-    const raw = computeRawScores(landmarks);
+    const raw = computeRawScores(landmarks, Number.isFinite(aspect) && aspect > 0 ? aspect : 4 / 3);
 
     if (!this.scores) {
       this.scores = [...raw.scores];

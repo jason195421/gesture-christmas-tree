@@ -17,41 +17,10 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="圣诞树" />
     <meta name="format-detection" content="telephone=no" />
-    <script src="https://cdn.tailwindcss.com"></script>
-    <!-- Three.js CDN -->
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/0.160.0/three.min.js" crossorigin="anonymous"></script>
-    <!-- MediaPipe Dependencies - Load in order -->
-    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
-    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/control_utils/control_utils.js" crossorigin="anonymous"></script>
-    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
-    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
-    <script>
-      // Ensure Camera is available globally
-      window.addEventListener('load', () => {
-        if (typeof Camera === 'undefined' && typeof window.Camera === 'undefined') {
-          console.warn('MediaPipe Camera not found in expected location');
-        }
-      });
-    </script>
-    <style>
-      /* Mobile-first: no rubber-banding, no pinch zoom, no text selection. */
-      html, body {
-        margin: 0;
-        height: 100%;
-        overflow: hidden;
-        overscroll-behavior: none;
-        background-color: #050505;
-        -webkit-font-smoothing: antialiased;
-        -webkit-tap-highlight-color: transparent;
-        -webkit-touch-callout: none;
-        user-select: none;
-        -webkit-user-select: none;
-        touch-action: none;
-      }
-    </style>
 </head>
   <body>
     <div id="root"></div>
+    <noscript>请启用 JavaScript 后使用粒子圣诞树。</noscript>
   <script type="module" src="/index.tsx"></script>
 </body>
 </html>
