@@ -5,6 +5,7 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { Results } from '../types';
 import { CameraStatus, HandTrackingSession } from './handTracking';
+import { preloadHandTrackingAssets } from './handTrackingAssets';
 import {
   createParticlePhysics,
   ParticlePhysics,
@@ -1348,6 +1349,7 @@ const GestureTree: React.FC = () => {
   const startCamera = () => {
     setErrorMessage(null);
     setShowCameraPrompt(true);
+    preloadHandTrackingAssets(isCoarsePointer());
     void trackingRef.current?.resume();
   };
 
@@ -1562,7 +1564,7 @@ const GestureTree: React.FC = () => {
                 {cameraStatus === 'LOADING' ? cameraMessage : cameraStatus === 'PAUSED' ? '继续手势识别' : '用手势点亮圣诞树'}
               </div>
               <div className="text-xs text-gray-400">
-                {cameraStatus === 'PAUSED' ? cameraMessage : '开启前置相机并允许权限，即可用手势控制。'}
+                {cameraStatus === 'LOADING' ? '首次加载时间较长，请耐心等待，并在弹窗中允许摄像头权限。' : cameraStatus === 'PAUSED' ? cameraMessage : '开启前置相机并允许权限，即可用手势控制。'}
               </div>
               {cameraStatus !== 'LOADING' && <button disabled={!sceneReady} onClick={startCamera} className="w-full rounded-lg bg-yellow-400/20 px-4 text-sm font-semibold text-yellow-200">{cameraStatus === 'PAUSED' ? '继续识别' : '开启手势识别'}</button>}
             </div>

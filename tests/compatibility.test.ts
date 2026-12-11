@@ -3,6 +3,7 @@ import { afterEach, test } from 'node:test';
 import { cameraErrorMessage, HandTrackingSession } from '../components/handTracking';
 import { HandGestureDetector } from '../components/gestureClassifier';
 import { createParticlePhysics } from '../components/particlePhysics';
+import { advanceHandTrackingCdn, HANDS_CDN_ROOTS, handTrackingAssetUrl } from '../components/handTrackingAssets';
 import type { Landmark } from '../types';
 
 const deferred = <T>() => {
@@ -140,7 +141,7 @@ test('leaving the page while permission is pending also cancels capture', async 
   assert.equal(s.states.at(-1)?.status, 'PAUSED');
 });
 
-test('a stream granted in the background waits until the page is visible', async () => {
+test('a stream granted in the background waits until visible before inference', async () => {
   const permission = deferred<unknown>();
   const s = setup(() => permission.promise);
   const starting = s.session.start();
@@ -149,6 +150,7 @@ test('a stream granted in the background waits until the page is visible', async
   await starting;
   assert.equal(s.states.at(-1)?.status, 'PAUSED');
   assert.equal(s.models.length, 0);
+  assert.equal(s.frames.size, 0);
   s.doc.hidden = false;
   s.doc.dispatchEvent(new Event('visibilitychange'));
   await flush();
@@ -258,6 +260,16 @@ test('insecure contexts report HTTPS requirements before requesting permission',
 test('camera errors distinguish missing and busy devices', () => {
   assert.match(cameraErrorMessage(new DOMException('', 'NotFoundError')), /未找到/);
   assert.match(cameraErrorMessage(new DOMException('', 'NotReadableError')), /占用/);
+});
+
+test('CDN failover keeps every runtime asset on the same pinned package version', () => {
+  for (const root of HANDS_CDN_ROOTS) {
+    for (const file of ['hands.js', 'hands.binarypb', 'hands_solution_packed_assets.data', 'hands_solution_wasm_bin.wasm', 'hand_landmark_lite.tflite']) {
+      assert.equal(handTrackingAssetUrl(file), `${root}${file}`);
+      assert.match(handTrackingAssetUrl(file), /@mediapipe\/hands@0\.4\.1675469240\//);
+    }
+    advanceHandTrackingCdn();
+  }
 });
 
 test('hand scores are invariant across negotiated camera aspect ratios', () => {

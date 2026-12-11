@@ -53,7 +53,9 @@
 - 相机视频使用静音、内联播放，避免 iOS 全屏接管；低电量模式或切回前台后若播放被暂停，可点击**继续识别**恢复
 - 根据相机实际画面比例识别手势，兼容浏览器协商出的竖屏与宽屏视频
 - 相机权限被拒绝、设备被占用或模型加载失败时会给出具体提示，可直接重试，无需刷新整页
-- 手势模型与页面样式随站点部署，不依赖外部 CDN；首次开启相机会按需加载模型文件
+- 手势脚本、WebAssembly 与模型从固定版本的 jsDelivr CDN 加载；脚本加载失败时自动尝试同版本 unpkg CDN
+- 开启相机时并行预加载所需资源，与权限请求同时进行；移动端使用 Lite 手部模型，桌面使用 Full 模型，页面样式仍随站点构建
+- 模型初始化期间显示“首次加载时间较长，请耐心等待”；后续访问可复用浏览器缓存
 - ⚠️ 摄像头权限要求 **HTTPS**；GitHub Pages 已满足，本地调试请用 `localhost`
 - 建议添加到主屏幕，获得接近原生应用的全屏体验
 
@@ -126,7 +128,7 @@ npm run typecheck
 npm test
 ```
 
-启动与构建前会自动从已安装的 `@mediapipe/hands` 复制运行资源到 `public/mediapipe/hands/`，构建产物包含这些文件。部署时请上传完整 `dist` 目录。
+手势资源固定使用 `@mediapipe/hands@0.4.1675469240` 的 CDN 地址，部署产物不再携带模型文件。首次使用需要能访问 jsDelivr 或 unpkg，后续访问可复用浏览器缓存。升级模型版本时需同时更新两处 CDN 地址。
 
 ---
 
@@ -195,12 +197,12 @@ gesture-christmas-tree/
 │   ├── gestureClassifier.ts       # 手势识别：尺度无关判定 + 平滑 + 迟滞状态机
 │   ├── particlePhysics.ts         # 粒子物理：加载并调用 WASM 内核
 │   ├── particlePhysics.wasm.ts    # 由 scripts/build-wasm.mjs 生成的内嵌 WASM
-│   └── handTracking.ts           # 原生相机、iOS 播放恢复与串行手势检测
+│   ├── handTracking.ts           # 原生相机、iOS 播放恢复与串行手势检测
+│   └── handTrackingAssets.ts     # 固定版本 CDN 与按设备预加载
 ├── wasm/
 │   └── particle-physics.ts        # 物理内核源码（AssemblyScript → WebAssembly）
 ├── scripts/
-│   ├── build-wasm.mjs             # 编译内核并生成内嵌模块
-│   └── copy-mediapipe-assets.mjs  # 复制固定版本的本地手势模型资源
+│   └── build-wasm.mjs             # 编译内核并生成内嵌模块
 ├── tests/compatibility.test.ts   # 相机生命周期、比例适配与物理降级测试
 ├── App.tsx                        # React 应用入口
 ├── index.tsx                      # 应用初始化

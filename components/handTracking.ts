@@ -1,30 +1,49 @@
 import type { HandsInterface, Results } from '../types';
+import { advanceHandTrackingCdn, HANDS_CDN_ROOTS, handTrackingAssetUrl, preloadHandTrackingAssets } from './handTrackingAssets';
 
 export type CameraStatus = 'READY' | 'LOADING' | 'ACTIVE' | 'PAUSED' | 'ERROR';
-const ASSET_ROOT = `${import.meta.env?.BASE_URL ?? '/'}mediapipe/hands/`;
 let handsScript: Promise<NonNullable<Window['Hands']>> | null = null;
 
-const loadHands = () => {
+const loadHandsScript = () => new Promise<NonNullable<Window['Hands']>>((resolve, reject) => {
+  const script = document.createElement('script');
+  let settled = false;
+  const fail = () => {
+    if (settled) return;
+    settled = true;
+    clearTimeout(timeout);
+    script.remove();
+    reject(new Error('视觉模型加载失败，请检查网络后重试。'));
+  };
+  const timeout = window.setTimeout(fail, 20000);
+  script.crossOrigin = 'anonymous';
+  script.fetchPriority = 'high';
+  script.src = handTrackingAssetUrl('hands.js');
+  script.onload = () => {
+    if (settled) return;
+    if (!window.Hands) return fail();
+    settled = true;
+    clearTimeout(timeout);
+    resolve(window.Hands);
+  };
+  script.onerror = fail;
+  document.head.appendChild(script);
+});
+
+const loadHands = (lowPower: boolean) => {
   if (window.Hands) return Promise.resolve(window.Hands);
   if (handsScript) return handsScript;
-  handsScript = new Promise<NonNullable<Window['Hands']>>((resolve, reject) => {
-    const script = document.createElement('script');
-    const fail = () => {
-      clearTimeout(timeout);
-      script.remove();
-      handsScript = null;
-      reject(new Error('视觉模型加载失败，请检查网络后重试。'));
-    };
-    const timeout = window.setTimeout(fail, 20000);
-    script.src = `${ASSET_ROOT}hands.js`;
-    script.onload = () => {
-      if (!window.Hands) return fail();
-      clearTimeout(timeout);
-      resolve(window.Hands);
-    };
-    script.onerror = fail;
-    document.head.appendChild(script);
-  });
+  handsScript = (async () => {
+    for (let attempt = 0; attempt < HANDS_CDN_ROOTS.length; attempt++) {
+      preloadHandTrackingAssets(lowPower);
+      try {
+        return await loadHandsScript();
+      } catch {
+        advanceHandTrackingCdn();
+      }
+    }
+    handsScript = null;
+    throw new Error('视觉模型加载失败，请检查网络后重试。');
+  })();
   return handsScript;
 };
 
@@ -47,6 +66,7 @@ export class HandTrackingSession {
   private generation = 0;
   private stream: MediaStream | null = null;
   private hands: HandsInterface | null = null;
+  private handsReady: Promise<HandsInterface> | null = null;
   private busy: Promise<void> | null = null;
   private frameId = 0;
   private paused = false;
@@ -104,6 +124,47 @@ export class HandTrackingSession {
     this.onState('PAUSED', '点击继续，重新开启相机。');
   };
 
+  /** Initialize one graph after playback starts; downloads have already begun. */
+  private prepareHands(generation: number) {
+    if (this.handsReady) return this.handsReady;
+
+    this.onState('LOADING', '正在加载视觉模型…');
+    const ready = (async () => {
+      const Hands = await loadHands(this.lowPower);
+      if (!this.current(generation)) throw new DOMException('模型加载已取消。', 'AbortError');
+
+      // Keep every file in this graph on one CDN even if a later retry switches.
+      const assetRoot = handTrackingAssetUrl('');
+      const hands = new Hands({ locateFile: file => `${assetRoot}${file}` });
+      this.hands = hands;
+      hands.setOptions({ maxNumHands: 1, modelComplexity: this.lowPower ? 0 : 1, minDetectionConfidence: 0.6, minTrackingConfidence: 0.6 });
+      hands.onResults(results => {
+        if (this.current(generation) && !this.paused) this.onResults(results);
+      });
+
+      const initialization = hands.initialize();
+      this.busy = initialization;
+      let timeout: number;
+      try {
+        await Promise.race([
+          initialization,
+          new Promise<never>((_, reject) => { timeout = window.setTimeout(() => reject(new Error('视觉模型加载超时，请检查网络后重试。')), 120000); }),
+        ]);
+      } finally {
+        clearTimeout(timeout!);
+      }
+      if (!this.current(generation)) throw new DOMException('模型加载已取消。', 'AbortError');
+      if (this.busy === initialization) this.busy = null;
+      return hands;
+    })();
+
+    this.handsReady = ready;
+    void ready.catch(() => {
+      if (this.handsReady === ready) this.handsReady = null;
+    });
+    return ready;
+  }
+
   async start() {
     if (this.disposed) return;
     this.stop();
@@ -116,11 +177,20 @@ export class HandTrackingSession {
 
       // Request permission directly from the click, before loading the model.
       let stream: MediaStream;
+      const permission = navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: { facingMode: { ideal: 'user' }, width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 24, max: 30 } },
+      });
+      // Resource hints fetch the large files while this script and the camera
+      // permission resolve. Allocate the inference graph only after playback.
+      const scriptReady = loadHands(this.lowPower);
+      void scriptReady.catch(error => {
+        if (!this.current(generation)) return;
+        this.stop();
+        this.onState('ERROR', cameraErrorMessage(error));
+      });
       try {
-        stream = await navigator.mediaDevices.getUserMedia({
-          audio: false,
-          video: { facingMode: { ideal: 'user' }, width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 24, max: 30 } },
-        });
+        stream = await permission;
       } catch (error) {
         if (!this.current(generation)) return;
         if (!['OverconstrainedError', 'ConstraintNotSatisfiedError', 'NotFoundError'].includes((error as DOMException).name)) throw error;
@@ -170,30 +240,8 @@ export class HandTrackingSession {
     if (this.preparing) return;
     this.preparing = true;
     try {
-      if (!this.hands) {
-        this.onState('LOADING', '正在加载视觉模型…');
-        const Hands = await loadHands();
-        if (!this.current(generation)) return;
-        const hands = new Hands({ locateFile: file => `${ASSET_ROOT}${file}` });
-        this.hands = hands;
-        hands.setOptions({ maxNumHands: 1, modelComplexity: this.lowPower ? 0 : 1, minDetectionConfidence: 0.6, minTrackingConfidence: 0.6 });
-        hands.onResults(results => {
-          if (this.current(generation) && !this.paused) this.onResults(results);
-        });
-        const initialization = hands.initialize();
-        this.busy = initialization;
-        let timeout: number;
-        try {
-          await Promise.race([
-            initialization,
-            new Promise<never>((_, reject) => { timeout = window.setTimeout(() => reject(new Error('视觉模型加载超时，请检查网络后重试。')), 45000); }),
-          ]);
-        } finally {
-          clearTimeout(timeout!);
-        }
-        if (!this.current(generation)) return;
-        this.busy = null;
-      }
+      await this.prepareHands(generation);
+      if (!this.current(generation)) return;
       if (this.paused || document.hidden) return;
       this.lastVideoTime = -1;
       this.onState('ACTIVE');
@@ -202,6 +250,7 @@ export class HandTrackingSession {
     } catch (error) {
       if (!this.current(generation)) return;
       this.stop();
+      advanceHandTrackingCdn();
       this.onState('ERROR', cameraErrorMessage(error));
     } finally {
       if (this.current(generation)) this.preparing = false;
@@ -250,6 +299,7 @@ export class HandTrackingSession {
     const hands = this.hands;
     const busy = this.busy;
     this.hands = null;
+    this.handsReady = null;
     this.busy = null;
     // Never close a WASM graph while it is still processing a frame.
     if (hands) void Promise.resolve(busy).catch(() => {}).then(() => hands.close()).catch(console.error);

@@ -8,13 +8,10 @@
     "build": "vite build",
     "build:wasm": "node scripts/build-wasm.mjs",
     "preview": "vite preview",
-    "predev": "node scripts/copy-mediapipe-assets.mjs",
-    "prebuild": "node scripts/copy-mediapipe-assets.mjs",
     "typecheck": "tsc --noEmit",
     "test": "tsx --test tests/*.test.ts"
   },
   "dependencies": {
-    "@mediapipe/hands": "0.4.1675469240",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "three": "^0.181.2"

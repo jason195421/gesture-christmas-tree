@@ -4,6 +4,7 @@ import react from '@vitejs/plugin-react';
 
 export default defineConfig({
   base: '/gesture-christmas-tree/',
+  publicDir: false,
   build: {
     target: ['es2020', 'safari15'],
     cssTarget: 'safari15',
