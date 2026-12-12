@@ -36,12 +36,17 @@ const PANEL_CLASS =
 const SECTION_LABEL_CLASS =
   'text-[10px] uppercase tracking-[0.22em] text-gray-500';
 
-const GESTURE_GUIDE = [
-  { icon: '✊', name: '握拳', desc: '粒子聚合成圣诞树，移动手掌可旋转' },
-  { icon: '🖐️', name: '张开', desc: '粒子散开成星尘' },
-  { icon: '☝️', name: '1 根手指', desc: '切换配色主题' },
-  { icon: '✌️', name: '2 根手指', desc: '开启 / 关闭飘雪' },
-  { icon: '🤟', name: '3 根手指', desc: '绽放烟花' },
+const GESTURE_GUIDE: {
+  icon: string;
+  name: string;
+  desc: string;
+  gesture: GestureName;
+}[] = [
+  { icon: '✊', name: '握拳', desc: '聚合成树 · 移动旋转', gesture: 'FIST' },
+  { icon: '🖐️', name: '张开', desc: '散开成星尘', gesture: 'OPEN' },
+  { icon: '☝️', name: '1 根', desc: '切换主题', gesture: 'ONE' },
+  { icon: '✌️', name: '2 根', desc: '飘雪开关', gesture: 'TWO' },
+  { icon: '🤟', name: '3 根', desc: '绽放烟花', gesture: 'THREE' },
 ];
 
 const clamp = (v: number, min: number, max: number) =>
@@ -535,9 +540,7 @@ const GestureTree: React.FC = () => {
   const [showHandPreview, setShowHandPreview] = useState(
     () => (typeof window === 'undefined' ? true : !isCoarsePointer() && window.innerWidth >= 768)
   );
-  const [showGuide, setShowGuide] = useState(
-    () => (typeof window === 'undefined' ? true : !isCoarsePointer() && window.innerWidth >= 768)
-  );
+  const [settingsOpen, setSettingsOpen] = useState(false);
 
   // Logic Refs
   const detectorRef = useRef<HandGestureDetector | null>(null);
@@ -1458,189 +1461,176 @@ const GestureTree: React.FC = () => {
       <div
         className="safe-overlay absolute top-0 left-0 w-full h-full z-10 pointer-events-none"
       >
-        {/* Top row: brand + guide on the left, system status on the right */}
+        {/* Only the brand stays on screen; diagnostics live behind settings. */}
         <div className="flex items-start justify-between gap-4">
-          <div className="flex min-w-0 flex-col gap-3 w-full max-w-[22rem]">
-            <div className={`brand-panel ${PANEL_CLASS} px-3 py-3 sm:px-4`}>
-              <div className="text-[10px] uppercase tracking-[0.3em] text-yellow-400/70">
-                Interactive · WebGL
-              </div>
-              <h1 className="mt-1 text-lg sm:text-3xl font-bold leading-tight text-transparent bg-clip-text bg-gradient-to-r from-yellow-200 via-yellow-400 to-yellow-600">
-                Gesture Christmas Tree
-              </h1>
+          <div className={`brand-panel ${PANEL_CLASS} px-3 py-3 sm:px-4`}>
+            <div className="text-[10px] uppercase tracking-[0.3em] text-yellow-400/70">
+              Interactive · WebGL
             </div>
-
-            {showGuide && (
-              <div className={`gesture-guide pointer-events-auto ${PANEL_CLASS} p-3`}>
-                <div className={`${SECTION_LABEL_CLASS} px-1 pb-2`}>手势说明</div>
-                <ul className="space-y-1">
-                  {GESTURE_GUIDE.map((item) => (
-                    <li
-                      key={item.name}
-                      className="flex items-center gap-3 rounded-lg px-1 py-1.5"
-                    >
-                      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-white/5 text-lg">
-                        {item.icon}
-                      </span>
-                      <span className="min-w-0">
-                        <span className="block text-xs font-semibold text-gray-100">
-                          {item.name}
-                        </span>
-                        <span className="block text-[11px] leading-snug text-gray-400">
-                          {item.desc}
-                        </span>
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
-
-            <button
-              className="pointer-events-auto self-start rounded-full border border-white/10 bg-black/50 px-3 py-1 text-[11px] text-gray-400 backdrop-blur-md transition-colors hover:border-white/20 hover:text-white"
-              onClick={() => setShowGuide((v) => !v)}
-            >
-              {showGuide ? '收起手势说明' : '展开手势说明'}
-            </button>
+            <h1 className="mt-1 text-lg sm:text-3xl font-bold leading-tight text-transparent bg-clip-text bg-gradient-to-r from-yellow-200 via-yellow-400 to-yellow-600">
+              Gesture Christmas Tree
+            </h1>
           </div>
 
-          <div className={`${PANEL_CLASS} w-32 sm:w-48 px-3 py-3 sm:px-4 shrink-0`}>
-            <div className={SECTION_LABEL_CLASS}>系统状态</div>
-            <div className="mt-2 space-y-2 text-xs">
-              <div className="flex items-center justify-between gap-3">
-                <span className="text-gray-400">视觉</span>
-                <span className="flex items-center gap-2 font-semibold text-gray-200">
-                  <span className="relative flex h-2.5 w-2.5">
-                    <span
-                      className={`animate-ping absolute inline-flex h-full w-full rounded-full opacity-75 ${statusDotClass}`}
-                    />
-                    <span
-                      className={`relative inline-flex rounded-full h-2.5 w-2.5 ${statusDotClass}`}
-                    />
-                  </span>
-                  {cameraStatus === 'LOADING'
-                    ? '初始化中'
-                    : cameraStatus === 'ACTIVE'
-                    ? '已就绪'
-                    : cameraStatus === 'PAUSED' ? '已暂停'
-                    : cameraStatus === 'READY' ? '未开启' : '不可用'}
-                </span>
-              </div>
-              <div className="h-px bg-white/10" />
-              <div className="flex items-center justify-between gap-3">
-                <span className="text-gray-400">主题</span>
-                <span className="font-semibold text-yellow-200">{currentTheme}</span>
-              </div>
-              <div className="h-px bg-white/10" />
-              <div className="flex items-center justify-between gap-3">
-                <span className="text-gray-400">飘雪</span>
-                <span
-                  className={
-                    snowEnabled ? 'font-semibold text-cyan-300' : 'text-gray-500'
-                  }
-                >
-                  {snowEnabled ? '开启 ❄️' : '关闭'}
-                </span>
-              </div>
-              <div className="h-px bg-white/10" />
-              <div className="flex items-center justify-between gap-3">
-                <span className="text-gray-400">音乐</span>
-                <button
-                  type="button"
-                  className={`pointer-events-auto rounded-md border px-2 py-1 text-[11px] transition-colors ${
-                    musicOn
-                      ? 'border-yellow-400/30 bg-yellow-400/10 text-yellow-200'
-                      : 'border-white/10 bg-white/5 text-gray-400 hover:border-white/20 hover:text-white'
-                  }`}
-                  onClick={toggleMusic}
-                  aria-pressed={musicOn}
-                >
-                  {musicOn ? '♪ 播放中' : musicPending ? '♪ 轻触播放' : '♪ 播放'}
-                </button>
-              </div>
-            </div>
-          </div>
+          <button
+            type="button"
+            aria-label="设置"
+            title="设置"
+            aria-expanded={settingsOpen}
+            onClick={() => setSettingsOpen((v) => !v)}
+            className="pointer-events-auto min-h-0 flex h-9 w-9 items-center justify-center rounded-full border border-white/10 bg-black/25 text-base text-white/40 backdrop-blur-sm transition-colors hover:border-white/25 hover:bg-black/60 hover:text-white/80"
+          >
+            ⚙
+          </button>
         </div>
 
-        {/* Bottom-left: live gesture recognition HUD */}
-        <div className="bottom-hud absolute flex flex-col gap-2">
-          <div className={`${PANEL_CLASS} w-36 sm:w-56 p-3`}>
+        {settingsOpen && (
+          <div className={`settings-panel pointer-events-auto absolute right-0 top-14 z-20 max-h-[72vh] w-64 touch-pan-y overflow-y-auto p-3 sm:w-72 ${PANEL_CLASS}`}>
             <div className="flex items-center justify-between">
-              <span className={SECTION_LABEL_CLASS}>识别结果</span>
-              <span className="text-[10px] font-mono text-gray-400">
-                {Math.round(confidence * 100)}%
-              </span>
+              <span className={SECTION_LABEL_CLASS}>设置</span>
+              <button
+                type="button"
+                aria-label="关闭设置"
+                onClick={() => setSettingsOpen(false)}
+                className="min-h-0 rounded px-1 text-xs text-gray-500 hover:text-white"
+              >
+                ✕
+              </button>
             </div>
 
-            <div className="mt-2 flex items-center gap-3">
-              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white/5 text-2xl">
-                {GESTURE_LABELS[detectedGesture].icon}
-              </span>
-              <span className="text-sm font-semibold leading-snug text-yellow-200">
-                {GESTURE_LABELS[detectedGesture].label}
-              </span>
-            </div>
-
-            <div className="recognition-details mt-3 h-1.5 w-full overflow-hidden rounded-full bg-white/10">
-              <div
-                className="h-full bg-gradient-to-r from-green-400 to-cyan-300 transition-all duration-150"
-                style={{ width: `${Math.round(confidence * 100)}%` }}
-              />
-            </div>
-
-            <div className="recognition-details mt-3 space-y-1.5">
-              {SCORE_ROWS.map(({ key, label }) => (
-                <div key={key} className="flex items-center gap-2">
-                  <span className="w-8 text-[10px] text-gray-400">{label}</span>
-                  <div className="h-1 flex-1 overflow-hidden rounded-full bg-white/10">
-                    <div
-                      className={`h-full transition-all duration-150 ${
-                        fingerScores[key] >= 0.6
-                          ? 'bg-green-400'
-                          : fingerScores[key] <= 0.4
-                          ? 'bg-blue-400'
-                          : 'bg-yellow-400'
-                      }`}
-                      style={{ width: `${Math.round(fingerScores[key] * 100)}%` }}
-                    />
+            <div className="mt-3">
+              <div className={SECTION_LABEL_CLASS}>识别结果</div>
+              <div className="mt-2 flex items-center justify-between">
+                <span className="flex items-center gap-2">
+                  <span className="text-xl">{GESTURE_LABELS[detectedGesture].icon}</span>
+                  <span className="text-xs font-semibold text-yellow-200">
+                    {GESTURE_LABELS[detectedGesture].label}
+                  </span>
+                </span>
+                <span className="text-[10px] font-mono text-gray-400">
+                  {Math.round(confidence * 100)}%
+                </span>
+              </div>
+              <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+                <div
+                  className="h-full bg-gradient-to-r from-green-400 to-cyan-300 transition-all duration-150"
+                  style={{ width: `${Math.round(confidence * 100)}%` }}
+                />
+              </div>
+              <div className="mt-3 space-y-1.5">
+                {SCORE_ROWS.map(({ key, label }) => (
+                  <div key={key} className="flex items-center gap-2">
+                    <span className="w-8 text-[10px] text-gray-400">{label}</span>
+                    <div className="h-1 flex-1 overflow-hidden rounded-full bg-white/10">
+                      <div
+                        className={`h-full transition-all duration-150 ${
+                          fingerScores[key] >= 0.6
+                            ? 'bg-green-400'
+                            : fingerScores[key] <= 0.4
+                            ? 'bg-blue-400'
+                            : 'bg-yellow-400'
+                        }`}
+                        style={{ width: `${Math.round(fingerScores[key] * 100)}%` }}
+                      />
+                    </div>
                   </div>
+                ))}
+              </div>
+              <div className="mt-2 flex items-center gap-3 text-[10px] text-gray-500">
+                <span className="flex items-center gap-1"><i className="h-1.5 w-1.5 rounded-full bg-green-400" />伸直</span>
+                <span className="flex items-center gap-1"><i className="h-1.5 w-1.5 rounded-full bg-blue-400" />弯曲</span>
+                <span className="flex items-center gap-1"><i className="h-1.5 w-1.5 rounded-full bg-yellow-400" />过渡</span>
+              </div>
+              <button
+                type="button"
+                className="mt-3 w-full rounded-lg border border-white/10 px-2 py-1 text-[11px] text-gray-400 transition-colors hover:border-white/20 hover:text-white"
+                onClick={() => setShowHandPreview((v) => !v)}
+              >
+                {showHandPreview ? '隐藏手部追踪画面' : '显示手部追踪画面'}
+              </button>
+              {showHandPreview && (
+                <div className="mt-2 rounded-lg bg-black/50 p-1">
+                  <canvas
+                    ref={handCanvasRef}
+                    width={208}
+                    height={156}
+                    className="block w-full rounded"
+                  />
                 </div>
-              ))}
+              )}
             </div>
 
-            <div className="recognition-details mt-2 flex items-center gap-3 text-[10px] text-gray-500">
-              <span className="flex items-center gap-1">
-                <i className="h-1.5 w-1.5 rounded-full bg-green-400" />
-                伸直
-              </span>
-              <span className="flex items-center gap-1">
-                <i className="h-1.5 w-1.5 rounded-full bg-blue-400" />
-                弯曲
-              </span>
-              <span className="flex items-center gap-1">
-                <i className="h-1.5 w-1.5 rounded-full bg-yellow-400" />
-                过渡
-              </span>
-            </div>
+            <div className="my-3 h-px bg-white/10" />
 
-            <button
-              className="pointer-events-auto mt-3 w-full rounded-lg border border-white/10 px-2 py-1 text-[11px] text-gray-400 transition-colors hover:border-white/20 hover:text-white"
-              onClick={() => setShowHandPreview((v) => !v)}
-            >
-              {showHandPreview ? '隐藏手部追踪画面' : '显示手部追踪画面'}
-            </button>
+            <div>
+              <div className={SECTION_LABEL_CLASS}>系统状态</div>
+              <div className="mt-2 space-y-2 text-xs">
+                <div className="flex items-center justify-between gap-3">
+                  <span className="text-gray-400">视觉</span>
+                  <span className="flex items-center gap-2 font-semibold text-gray-200">
+                    <span className="relative flex h-2.5 w-2.5">
+                      <span className={`animate-ping absolute inline-flex h-full w-full rounded-full opacity-75 ${statusDotClass}`} />
+                      <span className={`relative inline-flex rounded-full h-2.5 w-2.5 ${statusDotClass}`} />
+                    </span>
+                    {cameraStatus === 'LOADING'
+                      ? '初始化中'
+                      : cameraStatus === 'ACTIVE'
+                      ? '已就绪'
+                      : cameraStatus === 'PAUSED' ? '已暂停'
+                      : cameraStatus === 'READY' ? '未开启' : '不可用'}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-3">
+                  <span className="text-gray-400">主题</span>
+                  <span className="font-semibold text-yellow-200">{currentTheme}</span>
+                </div>
+                <div className="flex items-center justify-between gap-3">
+                  <span className="text-gray-400">飘雪</span>
+                  <span className={snowEnabled ? 'font-semibold text-cyan-300' : 'text-gray-500'}>
+                    {snowEnabled ? '开启 ❄️' : '关闭'}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-3">
+                  <span className="text-gray-400">音乐</span>
+                  <button
+                    type="button"
+                    className={`min-h-0 rounded-md border px-2 py-1 text-[11px] transition-colors ${
+                      musicOn
+                        ? 'border-yellow-400/30 bg-yellow-400/10 text-yellow-200'
+                        : 'border-white/10 bg-white/5 text-gray-400 hover:border-white/20 hover:text-white'
+                    }`}
+                    onClick={toggleMusic}
+                    aria-pressed={musicOn}
+                  >
+                    {musicOn ? '♪ 播放中' : musicPending ? '♪ 轻触播放' : '♪ 播放'}
+                  </button>
+                </div>
+              </div>
+            </div>
           </div>
+        )}
 
-          {showHandPreview && (
-            <div className={`hand-preview ${PANEL_CLASS} w-36 sm:w-56 p-2`}>
-              <canvas
-                ref={handCanvasRef}
-                width={208}
-                height={156}
-                className="block w-full rounded-lg bg-black/50"
-              />
-            </div>
-          )}
+        {/* Gesture guide: always visible, highlights the gesture in use. */}
+        <div className="pointer-events-none absolute bottom-0 left-1/2 z-10 -translate-x-1/2 pb-[max(1rem,env(safe-area-inset-bottom))]">
+          <div className={`${PANEL_CLASS} flex items-center gap-1 px-2 py-1.5`}>
+            {GESTURE_GUIDE.map((item) => {
+              const active = detectedGesture === item.gesture;
+              return (
+                <div
+                  key={item.name}
+                  title={`${item.name} · ${item.desc}`}
+                  className={`flex items-center gap-1.5 rounded-lg border px-2 py-1 transition-colors ${
+                    active
+                      ? 'border-yellow-400/40 bg-yellow-400/15 text-yellow-100'
+                      : 'border-transparent text-gray-500'
+                  }`}
+                >
+                  <span className="text-base">{item.icon}</span>
+                  <span className="hidden text-[11px] sm:inline">{item.name}</span>
+                </div>
+              );
+            })}
+          </div>
         </div>
 
         {/* Center headline shown while a fist is held */}

@@ -38,14 +38,6 @@ body { position: fixed; inset: 0; }
   padding-left: max(1rem, env(safe-area-inset-left, 0px));
 }
 
-.bottom-hud {
-  bottom: 1rem;
-  left: 1rem;
-  bottom: max(1rem, env(safe-area-inset-bottom, 0px));
-  left: max(1rem, env(safe-area-inset-left, 0px));
-}
-
-.gesture-guide { max-height: 40vh; overflow-y: auto; touch-action: pan-y; }
 .christmas-headline {
   top: 11rem;
   top: max(11rem, calc(env(safe-area-inset-top, 0px) + 10rem));
@@ -53,16 +45,10 @@ body { position: fixed; inset: 0; }
 button { min-height: 44px; touch-action: manipulation; }
 button:disabled { opacity: 0.5; cursor: default; }
 
-@media (max-width: 639px) {
-  .recognition-details { display: none; }
-}
 @media (min-width: 1024px) {
   .christmas-headline { top: 3rem; }
 }
 @media (max-height: 540px) {
-  .recognition-details { display: none; }
-  .hand-preview { display: none; }
-  .gesture-guide { max-height: 25vh; }
   .brand-panel { display: none; }
   .christmas-headline { top: 1rem; }
 }
