@@ -53,7 +53,7 @@
 - 相机视频使用静音、内联播放，避免 iOS 全屏接管；低电量模式或切回前台后若播放被暂停，可点击**继续识别**恢复
 - 根据相机实际画面比例识别手势，兼容浏览器协商出的竖屏与宽屏视频
 - 相机权限被拒绝、设备被占用或模型加载失败时会给出具体提示，可直接重试，无需刷新整页
-- 手势脚本、WebAssembly 与模型从固定版本的 jsDelivr CDN 加载；脚本加载失败时自动尝试同版本 unpkg CDN
+- 手势脚本、WebAssembly 与模型从固定版本的**大陆可用镜像**加载：首选阿里 npmmirror，失败时自动切换到 jsdmirror
 - 开启相机时并行预加载所需资源，与权限请求同时进行；移动端使用 Lite 手部模型，桌面使用 Full 模型，页面样式仍随站点构建
 - 模型初始化期间显示“首次加载时间较长，请耐心等待”；后续访问可复用浏览器缓存
 - ⚠️ 摄像头权限要求 **HTTPS**；GitHub Pages 已满足，本地调试请用 `localhost`
@@ -128,7 +128,7 @@ npm run typecheck
 npm test
 ```
 
-手势资源固定使用 `@mediapipe/hands@0.4.1675469240` 的 CDN 地址，部署产物不再携带模型文件。首次使用需要能访问 jsDelivr 或 unpkg，后续访问可复用浏览器缓存。升级模型版本时需同时更新两处 CDN 地址。
+手势资源固定使用 `@mediapipe/hands@0.4.1675469240`，部署产物不再携带模型文件。镜像地址集中在 `components/handTrackingAssets.ts` 的 `HANDS_CDN_ROOTS`：首选 `registry.npmmirror.com`，备用 `cdn.jsdmirror.com`，两者文件内容与 jsDelivr 完全一致，均支持跨域与 `application/wasm`。后续访问可复用浏览器缓存。升级模型版本时需同时更新这两处地址。
 
 ---
 

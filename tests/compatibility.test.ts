@@ -266,7 +266,10 @@ test('CDN failover keeps every runtime asset on the same pinned package version'
   for (const root of HANDS_CDN_ROOTS) {
     for (const file of ['hands.js', 'hands.binarypb', 'hands_solution_packed_assets.data', 'hands_solution_wasm_bin.wasm', 'hand_landmark_lite.tflite']) {
       assert.equal(handTrackingAssetUrl(file), `${root}${file}`);
-      assert.match(handTrackingAssetUrl(file), /@mediapipe\/hands@0\.4\.1675469240\//);
+      // Mirrors use different path layouts (npmmirror uses /pkg/version/files/,
+      // jsdmirror uses /npm/pkg@version/), so assert the pinned package and
+      // version without assuming a particular CDN's URL shape.
+      assert.match(handTrackingAssetUrl(file), /@mediapipe\/hands\/?@?0\.4\.1675469240\//);
     }
     advanceHandTrackingCdn();
   }

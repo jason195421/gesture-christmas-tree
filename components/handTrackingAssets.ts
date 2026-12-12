@@ -1,6 +1,8 @@
+// 大陆可访问的镜像，保持与 jsDelivr 相同的固定版本；两个镜像的文件哈希一致。
+// 阿里 npmmirror 作为首选，jsdmirror 作为备用。
 export const HANDS_CDN_ROOTS = [
-  'https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/',
-  'https://unpkg.com/@mediapipe/hands@0.4.1675469240/',
+  'https://registry.npmmirror.com/@mediapipe/hands/0.4.1675469240/files/',
+  'https://cdn.jsdmirror.com/npm/@mediapipe/hands@0.4.1675469240/',
 ] as const;
 let activeCdn = 0;
 const preloaded = new Set<string>();
