@@ -235,7 +235,7 @@ gesture-christmas-tree/
 
 ## 📝 许可证
 
-MIT License
+GPL-3.0
 
 ## 🙏 致谢
 
