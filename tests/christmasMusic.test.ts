@@ -76,6 +76,8 @@ test('play, background suspend and pause reuse one AudioContext', async () => {
     AudioContext: FakeAudioContext,
     setInterval,
     clearInterval,
+    setTimeout,
+    clearTimeout,
   });
   for (const [key, value] of Object.entries({ window: win, AudioContext: FakeAudioContext })) {
     Object.defineProperty(globalThis, key, { value, configurable: true, writable: true });
@@ -110,4 +112,15 @@ test('play, background suspend and pause reuse one AudioContext', async () => {
 
   music.dispose();
   assert.equal(music.isPlaying, false);
+
+  // A browser that refuses autoplay is reported so the caller can arm a
+  // first-gesture retry instead of waiting on a pending resume() forever.
+  class BlockedContext extends FakeAudioContext {
+    async resume() { this.state = 'suspended'; }
+  }
+  Object.defineProperty(win, 'AudioContext', { value: BlockedContext, configurable: true, writable: true });
+  const blocked = new ChristmasMusic();
+  await assert.rejects(() => blocked.play(), /AUTOPLAY_BLOCKED/);
+  assert.equal(blocked.isPlaying, false);
+  blocked.dispose();
 });

@@ -531,6 +531,7 @@ const GestureTree: React.FC = () => {
   const [confidence, setConfidence] = useState(0);
   const [snowEnabled, setSnowEnabled] = useState(false);
   const [musicOn, setMusicOn] = useState(false);
+  const [musicPending, setMusicPending] = useState(false);
   const [showHandPreview, setShowHandPreview] = useState(
     () => (typeof window === 'undefined' ? true : !isCoarsePointer() && window.innerWidth >= 768)
   );
@@ -562,6 +563,7 @@ const GestureTree: React.FC = () => {
   const pendingTimeoutsRef = useRef<number[]>([]);
   const trackingRef = useRef<HandTrackingSession | null>(null);
   const musicRef = useRef<ChristmasMusic | null>(null);
+  const disarmMusicRef = useRef<() => void>(() => {});
 
   const getMusic = () => {
     if (!musicRef.current) musicRef.current = new ChristmasMusic();
@@ -577,25 +579,71 @@ const GestureTree: React.FC = () => {
     }
     try {
       await music.play();
+      disarmMusicRef.current();
       setMusicOn(true);
+      setMusicPending(false);
     } catch (error) {
       console.error('Christmas music failed to start', error);
       setMusicOn(false);
     }
   };
 
-  // Music keeps its toggle state but goes quiet while the page is hidden.
+  // Best-effort autoplay: browsers may block sound without a gesture, so a
+  // blocked attempt is retried on the user's first tap / click anywhere.
   useEffect(() => {
+    const music = getMusic();
+    const events = ['pointerdown', 'touchstart', 'keydown'];
+    let disposed = false;
+    let starting: Promise<void> | null = null;
+
+    const disarm = () => {
+      for (const type of events) {
+        document.removeEventListener(type, onGesture, { capture: true } as EventListenerOptions);
+      }
+      if (!disposed) setMusicPending(false);
+    };
+    const arm = () => {
+      disarm();
+      if (disposed) return;
+      for (const type of events) {
+        document.addEventListener(type, onGesture, { once: true, capture: true } as EventListenerOptions);
+      }
+      setMusicPending(true);
+    };
+    const start = () => {
+      if (starting) return starting;
+      starting = (async () => {
+        try {
+          await music.play();
+          if (disposed) return;
+          disarm();
+          setMusicOn(true);
+        } catch (error) {
+          console.warn('Autoplay was blocked; waiting for a user gesture.', error);
+          arm();
+        }
+      })().finally(() => { starting = null; });
+      return starting;
+    };
+    function onGesture() {
+      disarm();
+      void start();
+    }
+
+    disarmMusicRef.current = disarm;
+    void start();
+
     const onVisibility = () => {
-      const music = musicRef.current;
-      if (!music) return;
       if (document.hidden) music.suspendForBackground();
       else music.resumeFromBackground();
     };
     document.addEventListener('visibilitychange', onVisibility);
     return () => {
+      disposed = true;
+      disarm();
+      disarmMusicRef.current = () => {};
       document.removeEventListener('visibilitychange', onVisibility);
-      musicRef.current?.dispose();
+      music.dispose();
       musicRef.current = null;
     };
   }, []);
@@ -1507,7 +1555,7 @@ const GestureTree: React.FC = () => {
                   onClick={toggleMusic}
                   aria-pressed={musicOn}
                 >
-                  {musicOn ? '♪ 播放中' : '♪ 播放'}
+                  {musicOn ? '♪ 播放中' : musicPending ? '♪ 轻触播放' : '♪ 播放'}
                 </button>
               </div>
             </div>

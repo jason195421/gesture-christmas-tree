@@ -87,7 +87,7 @@ export class ChristmasMusic {
     return this.playing;
   }
 
-  /** Must be called from a user gesture (button click / tap). */
+  /** Called on page load and again from the first user gesture if blocked. */
   async play() {
     if (this.playing) return;
 
@@ -103,7 +103,22 @@ export class ChristmasMusic {
       this.noise = makeNoise(this.ctx);
     }
 
-    await this.ctx.resume();
+    // A blocked autoplay attempt can leave resume() pending indefinitely.
+    // Bound it and verify the state so the caller can arm a gesture fallback
+    // and retry cleanly.
+    let timeout: number | undefined;
+    try {
+      await Promise.race([
+        this.ctx.resume(),
+        new Promise<never>((_, reject) => {
+          timeout = window.setTimeout(() => reject(new Error('AUTOPLAY_BLOCKED')), 1200);
+        }),
+      ]);
+    } finally {
+      if (timeout !== undefined) window.clearTimeout(timeout);
+    }
+    if (this.ctx.state !== 'running') throw new Error('AUTOPLAY_BLOCKED');
+
     this.playing = true;
     if (this.scheduledUntil <= this.ctx.currentTime + 0.05) {
       this.scheduledUntil = this.ctx.currentTime + 0.08;
