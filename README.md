@@ -39,8 +39,9 @@
 **界面提示**
 
 - **左下角识别 HUD**：显示当前识别到的手势、置信度，以及每根手指的伸展度；点击按钮可隐藏 / 显示手部骨架追踪画面。
-- **右上角系统状态**：显示视觉模型状态、当前主题与飘雪开关。
+- **右上角系统状态**：显示视觉模型状态、当前主题、飘雪开关与圣诞音乐开关。
 - **左上角手势说明**：可随时收起或展开。
+- **圣诞音乐**：点击右上角「♪ 播放」即可播放《Jingle Bells》，再次点击暂停。音乐由 Web Audio 实时合成，无需下载音频文件；浏览器限制自动播放，需由用户主动触发，切到后台会自动静音、回到页面后恢复。
 
 ### 📱 手机端（H5）
 
@@ -75,6 +76,7 @@
 - 飘雪动画
 - 电影级光晕效果（UnrealBloomPass）
 - 树顶闪烁星星
+- 可开关的圣诞音乐（Web Audio 实时合成《Jingle Bells》，无外部资源）
 
 </details>
 
@@ -195,6 +197,7 @@ gesture-christmas-tree/
 ├── components/
 │   ├── GestureTree.tsx            # 主组件（Three.js + MediaPipe + 界面 HUD）
 │   ├── gestureClassifier.ts       # 手势识别：尺度无关判定 + 平滑 + 迟滞状态机
+│   ├── christmasMusic.ts          # Web Audio 合成《Jingle Bells》
 │   ├── particlePhysics.ts         # 粒子物理：加载并调用 WASM 内核
 │   ├── particlePhysics.wasm.ts    # 由 scripts/build-wasm.mjs 生成的内嵌 WASM
 │   ├── handTracking.ts           # 原生相机、iOS 播放恢复与串行手势检测

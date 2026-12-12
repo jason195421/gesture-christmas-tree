@@ -4,6 +4,7 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { Results } from '../types';
+import { ChristmasMusic } from './christmasMusic';
 import { CameraStatus, HandTrackingSession } from './handTracking';
 import { preloadHandTrackingAssets } from './handTrackingAssets';
 import {
@@ -529,6 +530,7 @@ const GestureTree: React.FC = () => {
   });
   const [confidence, setConfidence] = useState(0);
   const [snowEnabled, setSnowEnabled] = useState(false);
+  const [musicOn, setMusicOn] = useState(false);
   const [showHandPreview, setShowHandPreview] = useState(
     () => (typeof window === 'undefined' ? true : !isCoarsePointer() && window.innerWidth >= 768)
   );
@@ -559,6 +561,44 @@ const GestureTree: React.FC = () => {
   const starFlashRef = useRef(0);
   const pendingTimeoutsRef = useRef<number[]>([]);
   const trackingRef = useRef<HandTrackingSession | null>(null);
+  const musicRef = useRef<ChristmasMusic | null>(null);
+
+  const getMusic = () => {
+    if (!musicRef.current) musicRef.current = new ChristmasMusic();
+    return musicRef.current;
+  };
+
+  const toggleMusic = async () => {
+    const music = getMusic();
+    if (music.isPlaying) {
+      music.pause();
+      setMusicOn(false);
+      return;
+    }
+    try {
+      await music.play();
+      setMusicOn(true);
+    } catch (error) {
+      console.error('Christmas music failed to start', error);
+      setMusicOn(false);
+    }
+  };
+
+  // Music keeps its toggle state but goes quiet while the page is hidden.
+  useEffect(() => {
+    const onVisibility = () => {
+      const music = musicRef.current;
+      if (!music) return;
+      if (document.hidden) music.suspendForBackground();
+      else music.resumeFromBackground();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      musicRef.current?.dispose();
+      musicRef.current = null;
+    };
+  }, []);
 
   useEffect(() => {
     showHandPreviewRef.current = showHandPreview;
@@ -1453,6 +1493,22 @@ const GestureTree: React.FC = () => {
                 >
                   {snowEnabled ? '开启 ❄️' : '关闭'}
                 </span>
+              </div>
+              <div className="h-px bg-white/10" />
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-gray-400">音乐</span>
+                <button
+                  type="button"
+                  className={`pointer-events-auto rounded-md border px-2 py-1 text-[11px] transition-colors ${
+                    musicOn
+                      ? 'border-yellow-400/30 bg-yellow-400/10 text-yellow-200'
+                      : 'border-white/10 bg-white/5 text-gray-400 hover:border-white/20 hover:text-white'
+                  }`}
+                  onClick={toggleMusic}
+                  aria-pressed={musicOn}
+                >
+                  {musicOn ? '♪ 播放中' : '♪ 播放'}
+                </button>
               </div>
             </div>
           </div>
